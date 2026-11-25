@@ -6,7 +6,7 @@ Mods for the Claude Code terminal. Each mod lives in its own folder under `plugi
 
 | Mod | What it does |
 | --- | --- |
-| [`path-links`](plugins/path-links) | Turns local file and folder paths in assistant replies into `file://` links. Ctrl+click opens a folder in Windows Explorer and a file in its default app. Only paths that exist on disk are linked; code blocks, existing links and placeholders such as `<initiative>/` are left alone. Relative paths resolve against the session's working directory, and a bare file name nested under a folder in a list resolves inside that folder. |
+| [`path-links`](plugins/path-links) | Turns local file and folder paths in assistant replies into `file://` links. Ctrl+click opens a folder in Windows Explorer and a file in its default app. Only paths that exist on disk are linked; code blocks, existing links and placeholders such as `<initiative>/` are left alone. Relative paths resolve against the session's working directory, and a bare file name nested under a folder in a list resolves inside that folder. A name the agent mentions without its folder (`Mercado.md`, `Notas/Mercado de capitales.md`) resolves against the paths and folders the session already used (tool inputs, `cd` targets, tool results, messages, in Windows or Git Bash spelling); when two different files match, nothing is linked. |
 
 ## Install
 

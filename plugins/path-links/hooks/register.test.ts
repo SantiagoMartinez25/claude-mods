@@ -1,15 +1,57 @@
 import { expect, test } from 'claude-code/testing'
 
+const HOME = 'C:/Users/Ada Dev'
+const VAULT = `${HOME}/Vault/Notas (ref)`
+const FILES: Record<string, string> = {
+  [`${HOME}/.claude`]: 'dir',
+  [`${HOME}/.claude/CLAUDE.md`]: 'file',
+  [`${HOME}/proj/prod/AGENTS.md`]: 'file',
+  [`${VAULT}/Notas/Mercado.md`]: 'file',
+  [`${VAULT}/Libros/Mercados e Instrumentos Financieros.md`]: 'file',
+  [`${VAULT}/Notas/Mercado de capitales.md`]: 'file',
+  [`${VAULT}/Templates/Nota literaria - Template.md`]: 'file',
+  [`${HOME}/a/README.md`]: 'file',
+  [`${HOME}/b/README.md`]: 'file',
+}
+
+// What the session saw: a Read with a backslash path, a Glob result, and two
+// different README.md files.
+const ROWS = [
+  {
+    role: 'assistant',
+    text: '',
+    toolUses: [
+      { tool_use_id: '1', tool: 'Read', input: { file_path: `${VAULT}/Notas/Mercado.md`.split('/').join('\\') }, text: 'ok' },
+      { tool_use_id: '2', tool: 'Glob', input: { pattern: '**/*.md' }, text: `${VAULT}/Libros/Mercados e Instrumentos Financieros.md\n${HOME}/a/README.md` },
+      { tool_use_id: '3', tool: 'Read', input: { file_path: `${HOME}/b/README.md` }, text: 'ok' },
+    ],
+  },
+  {
+    // The study session's way: cd in Git Bash spelling, then relative names.
+    role: 'assistant',
+    text: '',
+    toolUses: [
+      {
+        tool_use_id: '4',
+        tool: 'Bash',
+        input: { command: `cd "/c/Users/Ada Dev/Vault/Notas (ref)" && ls Notas` },
+        text: '== Notas/Mercado de capitales.md\nAhorro.md',
+      },
+      {
+        tool_use_id: '5',
+        tool: 'Bash',
+        input: { command: `cat "/c/Users/Ada Dev/Vault/Notas (ref)/Templates/Nota literaria - Template.md"` },
+        text: '# Template',
+      },
+    ],
+  },
+]
+
 const draw = async ($: any, on: any, text: string): Promise<string> => {
   let seen = ''
-  const HOME = 'C:/Users/Santiago Martinez'
-  const FILES: Record<string, string> = {
-    [`${HOME}/.claude`]: 'dir',
-    [`${HOME}/.claude/CLAUDE.md`]: 'file',
-    [`${HOME}/proj/prod/AGENTS.md`]: 'file',
-  }
   on('session.cwd', () => ({ value: `${HOME}/proj` }))
   on('session.root', () => ({ value: `${HOME}/proj` }))
+  on('session.messages', () => ({ value: ROWS }))
   on('env.get', () => ({ value: HOME }))
   on('fs.stat', (_: unknown, e: any) => {
     const kind = FILES[String(e.path).split('\\').join('/')]
@@ -30,7 +72,9 @@ const draw = async ($: any, on: any, text: string): Promise<string> => {
   return seen
 }
 
-test('links home-relative folders, nested files and leaves the rest', async ($, on) => {
+const url = (p: string) => `file:///${p.split(' ').join('%20').replace('(', '%28').replace(')', '%29')}`
+
+test('links paths written in full, under a list folder, or under the cwd', async ($, on) => {
   const text = [
     'Cambios:',
     '- ~/.claude/',
@@ -38,22 +82,38 @@ test('links home-relative folders, nested files and leaves the rest', async ($, 
     '  - no-existe.md: no se toca.',
     '- `~/.claude/CLAUDE.md` en código.',
     '- prod/AGENTS.md: sección nueva.',
-    'Ver C:\\Users\\Santiago Martinez\\.claude\\CLAUDE.md para más.',
+    'Ver C:\\Users\\Ada Dev\\.claude\\CLAUDE.md para más.',
     '- [ya enlazado](https://example.com/a/b.md) y v1.2 y e.g. nada.',
     '```',
     '~/.claude/',
     '```',
   ].join('\n')
   const out = await draw($, on, text)
-  expect(out).toContain('[~/.claude/](file:///')
-  expect(out).toContain('/.claude/)')
-  expect(out).toContain('[CLAUDE.md](file:///')
-  expect(out).toContain('/.claude/CLAUDE.md)')
+  expect(out).toContain(`- [~/.claude/](${url(`${HOME}/.claude/`)})`)
+  expect(out).toContain(`  - [CLAUDE.md](${url(`${HOME}/.claude/CLAUDE.md`)}): reglas`)
   expect(out).toContain('  - no-existe.md: no se toca.')
-  expect(out).toContain('[`~/.claude/CLAUDE.md`](file:///')
+  expect(out).toContain(`[\`~/.claude/CLAUDE.md\`](${url(`${HOME}/.claude/CLAUDE.md`)})`)
+  expect(out).toContain(`[prod/AGENTS.md](${url(`${HOME}/proj/prod/AGENTS.md`)}): sección`)
+  expect(out).toContain(`Ver [C:\\Users\\Ada Dev\\.claude\\CLAUDE.md](${url(`${HOME}/.claude/CLAUDE.md`)}) para más.`)
   expect(out).toContain('[ya enlazado](https://example.com/a/b.md) y v1.2 y e.g. nada.')
   expect(out).toContain('```\n~/.claude/\n```')
-  expect(out).toContain('Santiago%20Martinez')
-  expect(out).toContain('[prod/AGENTS.md](file:///C:/Users/Santiago%20Martinez/proj/prod/AGENTS.md): sección')
-  expect(out).toContain('Ver [C:\\Users\\Santiago Martinez\\.claude\\CLAUDE.md](file:///C:/Users/Santiago%20Martinez/.claude/CLAUDE.md) para más.')
+})
+
+test('links names the session saw elsewhere, and skips ambiguous ones', async ($, on) => {
+  const text = [
+    'Libros/Mercados e Instrumentos Financieros.md quedó con el contenido.',
+    '¿Qué diferencia hay con tu nota Mercado.md y un "mercado financiero"?',
+    'La fuente es Mercados e Instrumentos Financieros.md, ya creada.',
+    'Mirá el README.md del proyecto.',
+    '- En Mercado de capitales.md hoy dice "es un tipo de [[mercado]]".',
+    'y lo revisé: Templates/Nota literaria - Template.md quedó exactamente como lo armamos.',
+  ].join('\n')
+  const out = await draw($, on, text)
+  const book = url(`${VAULT}/Libros/Mercados e Instrumentos Financieros.md`)
+  expect(out).toContain(`[Libros/Mercados e Instrumentos Financieros.md](${book}) quedó`)
+  expect(out).toContain(`tu nota [Mercado.md](${url(`${VAULT}/Notas/Mercado.md`)}) y un`)
+  expect(out).toContain(`La fuente es [Mercados e Instrumentos Financieros.md](${book}), ya creada.`)
+  expect(out).toContain('Mirá el README.md del proyecto.')
+  expect(out).toContain(`revisé: [Templates/Nota literaria - Template.md](${url(`${VAULT}/Templates/Nota literaria - Template.md`)}) quedó`)
+  expect(out).toContain(`- En [Mercado de capitales.md](${url(`${VAULT}/Notas/Mercado de capitales.md`)}) hoy dice "es un tipo de [[mercado]]".`)
 })
