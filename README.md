@@ -1,0 +1,36 @@
+# claude-mods
+
+Mods for the Claude Code terminal. Each mod lives in its own folder under `plugins/`, and this repository is a marketplace you install them from.
+
+## Mods
+
+| Mod | What it does |
+| --- | --- |
+| [`path-links`](plugins/path-links) | Turns local file and folder paths in assistant replies into `file://` links. Ctrl+click opens a folder in Windows Explorer and a file in its default app. Only paths that exist on disk are linked; code blocks, existing links and placeholders such as `<initiative>/` are left alone. Relative paths resolve against the session's working directory, and a bare file name nested under a folder in a list resolves inside that folder. |
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install path-links --marketplace smartinez-alpha/claude-mods
+```
+
+Answer `y` to add the marketplace, then pick a scope (user scope loads it in every session).
+
+From a shell:
+
+```
+claude plugin install path-links --marketplace smartinez-alpha/claude-mods
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `smartinez-alpha/claude-mods`, then Add plugin.
+
+This repository is private: installing needs read access to it on GitHub and a git credential for github.com already on the machine (an SSH key, or `gh auth login` then `gh auth setup-git`). The install never prompts for one.
+
+## Development
+
+```
+claude plugin validate plugins/path-links
+claude plugin test plugins/path-links
+```
