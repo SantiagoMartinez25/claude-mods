@@ -13,6 +13,8 @@ const FILES: Record<string, string> = {
   [`${HOME}/.claude/skills/agenda-equipo`]: 'dir',
   [`${HOME}/a/README.md`]: 'file',
   [`${HOME}/b/README.md`]: 'file',
+  [`${HOME}/proj/iniciativas/topes/decisiones.md`]: 'file',
+  [`${HOME}/proj/plantillas/iniciativa/decisiones.md`]: 'file',
 }
 
 // What the session saw: a Read with a backslash path, a Glob result, and two
@@ -24,7 +26,10 @@ const ROWS = [
     toolUses: [
       { tool_use_id: '1', tool: 'Read', input: { file_path: `${VAULT}/Notas/Mercado.md`.split('/').join('\\') }, text: 'ok' },
       { tool_use_id: '2', tool: 'Glob', input: { pattern: '**/*.md' }, text: `${VAULT}/Libros/Mercados e Instrumentos Financieros.md\n${HOME}/a/README.md` },
-      { tool_use_id: '3', tool: 'Read', input: { file_path: `${HOME}/b/README.md` }, text: 'ok' },
+      { tool_use_id: '3', tool: 'Grep', input: { pattern: 'x' }, text: `${HOME}/b/README.md:3: x` },
+      // Two decisiones.md: one edited, one only printed by a listing after cd.
+      { tool_use_id: '6', tool: 'Edit', input: { file_path: `${HOME}\\proj\\iniciativas\\topes\\decisiones.md`, old_string: 'a', new_string: 'b' }, text: 'ok' },
+      { tool_use_id: '7', tool: 'Bash', input: { command: `cd "${HOME}/proj/plantillas" && head */*` }, text: '=== iniciativa/decisiones.md\n# Decisiones' },
     ],
   },
   {
@@ -106,6 +111,7 @@ test('links names the session saw elsewhere, and skips ambiguous ones', async ($
     '¿Qué diferencia hay con tu nota Mercado.md y un "mercado financiero"?',
     'La fuente es Mercados e Instrumentos Financieros.md, ya creada.',
     'Mirá el README.md del proyecto.',
+    'Lo registré en los hallazgos y en decisiones.md. Un instrumento sale del padre.',
     '- En Mercado de capitales.md hoy dice "es un tipo de [[mercado]]".',
     'y lo revisé: Templates/Nota literaria - Template.md quedó exactamente como lo armamos.',
     'Armalo como una skill global, igual que agenda-equipo, para todos. Un mal-nombre no se toca.',
@@ -116,6 +122,7 @@ test('links names the session saw elsewhere, and skips ambiguous ones', async ($
   expect(out).toContain(`tu nota [Mercado.md](${url(`${VAULT}/Notas/Mercado.md`)}) y un`)
   expect(out).toContain(`La fuente es [Mercados e Instrumentos Financieros.md](${book}), ya creada.`)
   expect(out).toContain('Mirá el README.md del proyecto.')
+  expect(out).toContain(`y en [decisiones.md](${url(`${HOME}/proj/iniciativas/topes/decisiones.md`)}). Un instrumento`)
   expect(out).toContain(`igual que [agenda-equipo](${url(`${HOME}/.claude/skills/agenda-equipo/`)}), para todos. Un mal-nombre no se toca.`)
   expect(out).toContain(`revisé: [Templates/Nota literaria - Template.md](${url(`${VAULT}/Templates/Nota literaria - Template.md`)}) quedó`)
   expect(out).toContain(`- En [Mercado de capitales.md](${url(`${VAULT}/Notas/Mercado de capitales.md`)}) hoy dice "es un tipo de [[mercado]]".`)

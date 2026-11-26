@@ -98,6 +98,9 @@ const ledger = {
   version: 0,
   lastUuid: undefined as string | undefined,
   baseByTool: new Map<string, string>(),
+  // Paths a file tool was called on (file_path, notebook_path): the strongest
+  // evidence of which file a name means.
+  touched: new Set<string>(),
   at: 0,
 }
 let catchingUp: Promise<void> | null = null
@@ -135,7 +138,11 @@ const rememberAbsolute = (text: string, home: string) => {
   for (const m of text.matchAll(ABS_RUN)) {
     const before = text[(m.index ?? 0) - 1]
     if (before !== undefined && !/[\s"'`(=]/.test(before)) continue
-    let abs = toAbs(m[0].replace(/[\s.,;:)]+$/, ''), home)
+    // No ":" past the drive letter belongs to a Windows path: grep's
+    // "path:12: text" ends the path there.
+    const run = m[0]
+    const colon = run.indexOf(':', /^[A-Za-z]:/.test(run) ? 2 : 0)
+    let abs = toAbs((colon === -1 ? run : run.slice(0, colon)).replace(/[\s.,;:)]+$/, ''), home)
     if (!abs) continue
     remember(abs)
     for (let i = 0; i < 4; i++) {
@@ -182,6 +189,14 @@ const ingest = (row: SessionMessage, ctx: Ctx) => {
     const output: string[] = []
     strings(use.text, output)
     for (const t of [...input, ...output]) rememberAbsolute(t, ctx.home)
+    for (const field of ['file_path', 'notebook_path']) {
+      const v = use.input[field]
+      const abs = typeof v === 'string' ? toAbs(v, ctx.home) : null
+      if (abs && ledger.touched.size < 50_000 && !ledger.touched.has(keyOf(abs))) {
+        ledger.touched.add(keyOf(abs))
+        ledger.version++
+      }
+    }
 
     // Where the call ran: its last cd, its `path` argument, else the cwd.
     let base: string | null = null
@@ -279,18 +294,21 @@ export const register: Register = on => {
       return null
     }
 
-    // The ledger's paths for a name: one existing match, else nothing.
+    // The ledger's paths for a name: the one existing match; among several,
+    // the one the session read, edited or wrote with a file tool, if only
+    // one was; else nothing.
     const fromLedger = async (core: string, onlyDir: boolean): Promise<Hit | null> => {
       const key = keyOf(core.replace(/\\/g, '/').replace(/\/+$/, ''))
       const set = pathsOf(key)
       if (set.length === 0) return null
-      const found = new Map<string, Hit>()
+      const found: Hit[] = []
       for (const abs of set) {
         const kind = await kindOf(abs)
-        if (kind && (!onlyDir || kind === 'dir')) found.set(keyOf(abs), { abs, kind })
-        if (found.size > 1) return null
+        if (kind && (!onlyDir || kind === 'dir')) found.push({ abs, kind })
       }
-      return found.size === 1 ? [...found.values()][0]! : null
+      if (found.length === 1) return found[0]!
+      const touched = found.filter(h => ledger.touched.has(keyOf(h.abs)))
+      return touched.length === 1 ? touched[0]! : null
     }
 
     const resolveSpan = async (core: string, isSingle: boolean, parentDir?: string): Promise<Hit | null> => {
