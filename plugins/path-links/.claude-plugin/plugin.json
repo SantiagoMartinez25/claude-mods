@@ -1,1 +1,1 @@
-{ "name": "path-links", "version": "0.2.0", "description": "Turns local file and folder paths in assistant replies into ctrl+clickable file:// links (folders open in Explorer, files in their default app)." }
+{ "name": "path-links", "version": "0.3.0", "description": "Turns local file and folder paths in assistant replies into ctrl+clickable file:// links (folders open in Explorer, files in their default app)." }
