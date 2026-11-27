@@ -313,6 +313,8 @@ export const register: Register = on => {
 
     const resolveSpan = async (core: string, isSingle: boolean, parentDir?: string): Promise<Hit | null> => {
       if (!core || core.length > 400 || core.includes('<')) return null
+      // A lone "/" (a division), "." or ".." names no file: it would link the cwd.
+      if (!/[\p{L}\p{N}]/u.test(core)) return null
       if (ABS_START.test(core)) {
         const abs = toAbs(core, ctx.home)
         return abs ? first([abs]) : null

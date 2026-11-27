@@ -4,6 +4,7 @@ const HOME = 'C:/Users/Ada Dev'
 const VAULT = `${HOME}/Vault/Notas (ref)`
 const FILES: Record<string, string> = {
   [`${HOME}/.claude`]: 'dir',
+  [`${HOME}/proj`]: 'dir',
   [`${HOME}/.claude/CLAUDE.md`]: 'file',
   [`${HOME}/proj/prod/AGENTS.md`]: 'file',
   [`${VAULT}/Notas/Mercado.md`]: 'file',
@@ -90,6 +91,7 @@ test('links paths written in full, under a list folder, or under the cwd', async
     '- prod/AGENTS.md: sección nueva.',
     'Ver C:\\Users\\Ada Dev\\.claude\\CLAUDE.md para más.',
     '- [ya enlazado](https://example.com/a/b.md) y v1.2 y e.g. nada.',
+    'Capital × (CER al retirar / CER al invertir) y a // b y ./ y ../ quedan.',
     '```',
     '~/.claude/',
     '```',
@@ -103,6 +105,7 @@ test('links paths written in full, under a list folder, or under the cwd', async
   expect(out).toContain(`Ver [C:\\Users\\Ada Dev\\.claude\\CLAUDE.md](${url(`${HOME}/.claude/CLAUDE.md`)}) para más.`)
   expect(out).toContain('[ya enlazado](https://example.com/a/b.md) y v1.2 y e.g. nada.')
   expect(out).toContain('```\n~/.claude/\n```')
+  expect(out).toContain('Capital × (CER al retirar / CER al invertir) y a // b y ./ y ../ quedan.')
 })
 
 test('links names the session saw elsewhere, and skips ambiguous ones', async ($, on) => {
