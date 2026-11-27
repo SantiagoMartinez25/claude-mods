@@ -319,6 +319,9 @@ export const register: Register = on => {
         const abs = toAbs(core, ctx.home)
         return abs ? first([abs]) : null
       }
+      // "/1", "/n", "/api/x", "/init": a route, a command or an index, never a
+      // path under the cwd (Git Bash "/c/..." is handled above).
+      if (/^[\\/]/.test(core)) return null
       if (isSingle && isPathLike(core)) {
         const rel = core.replace(/\\/g, '/')
         const bases = [parentDir, ctx.cwd, ctx.root].filter((b): b is string => !!b)
