@@ -5,7 +5,7 @@ A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with J
 - **Read-only.** This version only sends GET requests, so it cannot change Jira, whatever the token allows.
 - **The token never reaches the model.** Claude calls the mod's tools; the mod adds the token to its requests to Jira and returns only Jira's content.
 - **Nothing about your Jira is stored.** Fields, boards and columns are read from Jira on each call.
-- **Other mods build on it.** [`jira-viewer`](../jira-viewer) reads Jira through this mod, so the token is set in one place.
+- **Other mods build on it.** [`jira-viewer`](../jira-viewer) reads Jira through this mod, so the token is set in one place. Once this mod is configured and while jira-viewer is not installed, a row above the prompt suggests it, with a "no mostrar más" button that hides it for good.
 
 ## Tools
 

@@ -1,4 +1,5 @@
-import type { HttpInit, HttpResponse, Register } from 'claude-code'
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, HttpInit, HttpResponse, Register } from 'claude-code'
 
 import type { Jira, JiraAccess, JiraBoard, JiraBoardView, JiraCard, JiraIssue, JiraResult } from '../types'
 
@@ -606,9 +607,55 @@ async function runTool(fetch: Fetch, name: string, input: Record<string, unknown
   return `Unknown tool ${name}`
 }
 
+// --- Suggesting jira-viewer ---------------------------------------------------
+// Once the mod is configured, a row above the prompt suggests the side pane,
+// only while jira-viewer is not installed, until the person dismisses it.
+
+const VIEWER = 'jira-viewer'
+const INSTALL_VIEWER = '/plugin install jira-viewer@claude-mods'
+const DISMISSED = 'viewer-offer-dismissed'
+const offer = atom({ plugin: 'jira', key: 'offer' } as const, false, { shape: 'offer-1' })
+
+// jira-viewer registers /jira when its session starts, so this is asked at a
+// prompt, once every session has started.
+async function checkOffer($: EngineInterface) {
+  const show =
+    missingSettings().length === 0 &&
+    (await $.store.get(DISMISSED)) !== true &&
+    !(await $.command.list()).some(c => c.plugin === VIEWER)
+  if (show !== (await read($, offer))) await update($, offer, () => show)
+}
+
+async function dismissOffer($: EngineInterface) {
+  await $.store.set(DISMISSED, true)
+  await update($, offer, () => false)
+}
+
 export const register: Register = (on, options) => {
   settings = readSettings(options)
   route = undefined
+
+  on('prompt.submit', async ($, e, next) => {
+    await checkOffer($)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || !(await read($, offer))) return next(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row" columnGap={1} alignItems="center" flexWrap="wrap">
+        <Text color="suggestion" weight="bold">
+          ◆
+        </Text>
+        <Text>Para ver los tickets en un panel al lado del chat, instalá jira-viewer:</Text>
+        <Text mono weight="semibold">
+          {INSTALL_VIEWER}
+        </Text>
+        <Button key="viewer-offer-dismiss" plain label="no mostrar más" onPress={() => void dismissOffer($)} />
+      </Box>
+    )
+  })
 
   on('engine.create', async ($, e, next) => {
     const beneath = await next(e)

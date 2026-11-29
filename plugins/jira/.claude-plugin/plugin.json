@@ -1,6 +1,6 @@
 {
   "name": "jira",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only Jira Cloud tools for Claude: read an issue, search with JQL and see a board by column, with the token kept away from the model. Other mods read Jira through it.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",

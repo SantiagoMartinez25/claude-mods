@@ -177,3 +177,62 @@ test('other mods read through $.jira, and access names the token kind', { option
   expect(got.recent.value.map((c: any) => c.key)).toEqual(['PROJ-7', 'PROJ-9'])
   expect(seen).not.toContain('secret-token')
 })
+
+// The row above the prompt that suggests jira-viewer.
+function offerWorld(on: any, opts: { viewer: boolean; dismissed?: boolean }) {
+  const store: Record<string, unknown> = opts.dismissed ? { 'viewer-offer-dismissed': true } : {}
+  on('store.get', (_: unknown, e: any) => ({ value: store[e.key] }))
+  on('store.set', (_: unknown, e: any) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('command.list', () => ({
+    value: opts.viewer ? [{ name: 'jira', description: 'pane', source: 'plugin', plugin: 'jira-viewer' }] : [],
+  }))
+  on('prompt.submit', (_: unknown, e: any) => ({ text: e.text, context: e.context }))
+  return store
+}
+
+const BAND = {
+  plugin: 'jira',
+  component: 'AbovePrompt',
+  requestId: 'band',
+  surface: 'terminal',
+  props: { hasSurvey: false, bodyColumns: 120 },
+} as any
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as any
+
+test('once configured, the row suggests jira-viewer until it is dismissed', { options: OPTIONS }, async ($, on) => {
+  const store = offerWorld(on, { viewer: false })
+  await $.prompt.submit(typed('hola'))
+  const band = await $.ui.mount(BAND)
+  expect((await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ }))?.text).toBe('/plugin install jira-viewer@claude-mods')
+  await band.press({ key: 'viewer-offer-dismiss' })
+  expect(await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ })).toBeUndefined()
+  expect(store['viewer-offer-dismissed']).toBe(true)
+  await band.unmount()
+})
+
+test('no row while jira is not configured', async ($, on) => {
+  offerWorld(on, { viewer: false })
+  await $.prompt.submit(typed('sin configurar'))
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('no row when jira-viewer is already installed', { options: OPTIONS }, async ($, on) => {
+  offerWorld(on, { viewer: true })
+  await $.prompt.submit(typed('hola'))
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('no row once dismissed in an earlier session', { options: OPTIONS }, async ($, on) => {
+  offerWorld(on, { viewer: false, dismissed: true })
+  await $.prompt.submit(typed('hola'))
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ })).toBeUndefined()
+  await band.unmount()
+})

@@ -10,18 +10,17 @@ A Claude Code mod that shows Jira issues in a side pane next to the chat. It rea
 
 ## Requirements
 
-- The [`jira`](../jira) mod, installed and configured. Without it the pane says how to install it.
+- The [`jira`](../jira) mod, configured with your Jira site, email and token. It is a declared dependency: installing jira-viewer installs and enables it at the same scope, and Claude Code keeps jira-viewer disabled while `jira` is missing or disabled ([plugin dependencies](https://code.claude.com/docs/en/plugins/dependencies.md)).
 
 ## Install
 
 At the prompt of a Claude Code session:
 
 ```
-/plugin install jira --marketplace SantiagoMartinez25/claude-mods
 /plugin install jira-viewer --marketplace SantiagoMartinez25/claude-mods
 ```
 
-The first asks for the Jira site, email and token (see the [jira README](../jira/README.md)).
+If `jira` was not configured yet, run `/plugin configure jira@claude-mods` (see the [jira README](../jira/README.md)); until then the pane says what is missing.
 
 ## Develop
 

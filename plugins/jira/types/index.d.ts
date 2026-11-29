@@ -80,4 +80,8 @@ declare module 'claude-code' {
   interface EngineInterface {
     jira: Jira
   }
+  interface PluginState {
+    // offer: the row above the prompt that suggests installing jira-viewer is shown.
+    jira: { offer: Shaped<boolean> }
+  }
 }
