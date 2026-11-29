@@ -10,9 +10,14 @@
       "description": "Turns local file and folder paths in assistant replies into ctrl+clickable links."
     },
     {
+      "name": "jira",
+      "source": "./plugins/jira",
+      "description": "Read-only Jira Cloud tools for Claude (issue, JQL search, boards), with the token kept away from the model."
+    },
+    {
       "name": "jira-viewer",
       "source": "./plugins/jira-viewer",
-      "description": "Jira side pane: preview, edit and search issues of any Jira Cloud site without leaving the chat."
+      "description": "Jira side pane: preview and search issues without leaving the chat. Needs the jira mod; read-only for now."
     }
   ]
 }

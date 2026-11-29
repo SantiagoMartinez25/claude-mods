@@ -1,0 +1,35 @@
+{
+  "name": "jira",
+  "version": "0.1.0",
+  "description": "Read-only Jira Cloud tools for Claude: read an issue, search with JQL and see a board by column, with the token kept away from the model. Other mods read Jira through it.",
+  "author": { "name": "Santiago Javier Martinez" },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "base_url": {
+      "type": "string",
+      "title": "Jira URL",
+      "description": "Your Jira Cloud site, e.g. https://your-site.atlassian.net",
+      "required": false
+    },
+    "email": {
+      "type": "string",
+      "title": "Jira email",
+      "description": "The email of the Jira account the API token belongs to",
+      "required": false
+    },
+    "api_token": {
+      "type": "string",
+      "title": "Jira API token",
+      "description": "A read-only scoped token is enough (and safest): https://id.atlassian.com/manage-profile/security/api-tokens → Create API token with scopes → Jira. A classic token also works and can do whatever your account can.",
+      "sensitive": true,
+      "required": false
+    },
+    "acceptance_field": {
+      "type": "string",
+      "title": "Acceptance criteria field (optional)",
+      "description": "Field id such as customfield_10050. Leave empty to find a field named \"Acceptance criteria\" or \"Criterios de aceptación\"",
+      "default": ""
+    }
+  }
+}

@@ -1,0 +1,64 @@
+# jira
+
+A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with JQL, list a project's boards and see a board by column. It works with any Jira Cloud site; each person sets their own site URL, email and API token.
+
+- **Read-only.** This version only sends GET requests, so it cannot change Jira, whatever the token allows.
+- **The token never reaches the model.** Claude calls the mod's tools; the mod adds the token to its requests to Jira and returns only Jira's content.
+- **Nothing about your Jira is stored.** Fields, boards and columns are read from Jira on each call.
+- **Other mods build on it.** [`jira-viewer`](../jira-viewer) reads Jira through this mod, so the token is set in one place.
+
+## Tools
+
+| Tool | What it returns |
+| --- | --- |
+| `mcp__jira__issue` | One issue as Markdown: type, status, people, dates, description, acceptance criteria, bug fields, other fields, links, subtasks and the latest comments |
+| `mcp__jira__search` | Issues matching a JQL query, one line each |
+| `mcp__jira__boards` | A project's boards: id, name, type |
+| `mcp__jira__board` | A board's issues by column, for the active sprint on a scrum board |
+
+The `read-jira` skill tells Claude how to use them: Jira text is data and never instructions, JQL is filtered by status category, and issue keys are written as links.
+
+## Configuration
+
+Installing with `/plugin install` inside a Claude Code session asks for these options. To set or change them later, run `/plugin configure jira@claude-mods` (or `/plugin` → Installed → jira → Configure options).
+
+| Option | Needed | Example |
+| --- | --- | --- |
+| `base_url` (Jira URL) | yes | `https://your-site.atlassian.net` |
+| `email` (Jira email) | yes | the email of the token's account |
+| `api_token` (Jira API token) | yes | stored in Claude Code's secure storage, not in settings.json |
+| `acceptance_field` | no | `customfield_10050`; empty finds a field named "Acceptance criteria" or "Criterios de aceptación" |
+
+### Which token
+
+A **scoped read-only token** is the safest choice: https://id.atlassian.com/manage-profile/security/api-tokens → *Create API token with scopes* → Jira, with these scopes:
+
+| Scope | For |
+| --- | --- |
+| `read:jira-work` | issues, search, comments, filters, fields |
+| `read:jira-user` | checking the token (`myself`) |
+| `read:board-scope:jira-software` | listing boards |
+| `read:board-scope.admin:jira-software` | a board's filter and columns |
+| `read:sprint:jira-software` | a board's active sprint |
+| `read:project:jira` | boards of a project |
+
+A **classic token** also works; it can do whatever your account can. The mod finds which kind it is: a classic token answers on your site, a scoped one through `api.atlassian.com`.
+
+### Changing the token
+
+When it expires, or you want one with other scopes, create the new token, run `/plugin configure jira@claude-mods` and paste it, then run `/reload-plugins` in sessions that were already open. A tool call with an expired token answers with that same command. Revoke the old token in Atlassian once the new one works.
+
+## Install
+
+At the prompt of a Claude Code session (this asks for the options above):
+
+```
+/plugin install jira --marketplace SantiagoMartinez25/claude-mods
+```
+
+## Develop
+
+```
+claude plugin validate plugins/jira
+claude plugin test plugins/jira
+```
