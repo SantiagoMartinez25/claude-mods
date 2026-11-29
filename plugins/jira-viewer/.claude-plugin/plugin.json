@@ -2,8 +2,8 @@
   "name": "jira-viewer",
   "version": "0.6.0",
   "description": "Jira side pane for Claude Code: preview, edit and search issues of any Jira Cloud site without leaving the chat",
-  "author": { "name": "Santiago Martinez" },
-  "license": "UNLICENSED",
+  "author": { "name": "Santiago Javier Martinez" },
+  "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
     "base_url": {

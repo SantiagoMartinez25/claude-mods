@@ -1,1 +1,9 @@
-{ "name": "path-links", "version": "0.3.3", "description": "Turns local file and folder paths in assistant replies into ctrl+clickable file:// links (folders open in Explorer, files in their default app)." }
+{
+  "name": "path-links",
+  "version": "0.3.3",
+  "description": "Turns local file and folder paths in assistant replies into ctrl+clickable file:// links (folders open in Explorer, files in their default app).",
+  "license": "MIT",
+  "author": {
+    "name": "Santiago Javier Martinez"
+  }
+}

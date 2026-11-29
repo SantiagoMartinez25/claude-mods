@@ -36,3 +36,7 @@ This repository is private: installing needs read access to it on GitHub and a g
 claude plugin validate plugins/path-links
 claude plugin test plugins/path-links
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
