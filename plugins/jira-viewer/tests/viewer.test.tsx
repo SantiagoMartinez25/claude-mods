@@ -1,8 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-const OPTIONS = { base_url: 'https://example.atlassian.net', email: 'me@example.com', api_token: 'test-token' }
-
-const HREF = 'https://example.atlassian.net/browse/PROJ-2254'
+const SITE = 'https://example.atlassian.net'
+const HREF = `${SITE}/browse/PROJ-2254`
 
 const ISSUE = {
   key: 'PROJ-2254',
@@ -13,15 +12,26 @@ const ISSUE = {
   status: 'En revisión',
   statusCategory: 'indeterminate',
   assignee: 'Ana',
-  assigneeId: 'acc-1',
   priority: 'Highest',
-  priorityId: '1',
   description: 'Steps here',
   acceptance: '- Given X, then Y',
   hasAcceptance: true,
-  lossy: { description: false, acceptance: false },
   extra: [],
+  // Fields of the jira mod's issue the pane does not keep.
+  comments: [{ author: 'Ana', created: '2026-11-01', md: 'hola' }],
 }
+
+const CARD = (key: string, summary: string) => ({
+  key,
+  url: `${SITE}/browse/${key}`,
+  summary,
+  type: 'Historia',
+  isBug: false,
+  status: 'Tareas por hacer',
+  statusCategory: 'new',
+  assignee: '',
+  priority: 'Medium',
+})
 
 const PANE = {
   plugin: 'jira-viewer',
@@ -37,201 +47,116 @@ const PANE = {
   },
 } as const
 
-const ok = (obj: unknown) => ({
-  value: { exitCode: 0, stdout: JSON.stringify(obj), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
-})
+// Stands in for the jira mod: adds `$.jira`, whose every call goes out as a
+// fetch to jira-stub.test that the test answers (an inline plugin closes over
+// nothing of the test file).
+const JIRA = {
+  name: 'jira',
+  register(on: any) {
+    const noun = (ask: (what: string, arg: unknown) => Promise<unknown>) => ({
+      access: () => ask('access', null),
+      issue: (input: unknown) => ask('issue', input),
+      search: (input: unknown) => ask('search', input),
+      recent: (input: unknown) => ask('recent', input),
+    })
+    on('engine.create', async ($: any, e: any, next: any) => {
+      const beneath = await next(e)
+      const ask = async (what: string, arg: unknown) =>
+        JSON.parse((await beneath.http.fetch(`https://jira-stub.test/${what}`, { method: 'POST', body: JSON.stringify(arg) })).text)
+      return { ...beneath, jira: noun(ask) }
+    })
+  },
+}
 
-// Stands in for the Python bridge: answers by subcommand, records each call.
-function jiraStub(on: Parameters<Parameters<typeof test>[1]>[1], issue: { current: typeof ISSUE }) {
-  const calls: { argv: string[]; stdin?: string }[] = []
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('process.run', (_, e) => {
-    const argv = [...e.argv].slice(2)
-    calls.push({ argv, stdin: e.init?.stdin })
-    if (argv[2] === 'options' && argv[3] === 'status')
-      return ok({ options: [{ value: '31', label: 'Finalizada' }, { value: '21', label: 'En curso' }] })
-    if (argv[2] === 'set') {
-      if (argv[3] === 'status') issue.current = { ...issue.current, status: 'Finalizada', statusCategory: 'done' }
-      if (argv[3] === 'acceptance') issue.current = { ...issue.current, acceptance: e.init?.stdin ?? '' }
-      return ok({ ok: true })
-    }
-    return ok(issue.current)
+type World = {
+  access?: unknown
+  issue: typeof ISSUE
+  recent?: unknown[]
+  found?: unknown[]
+}
+
+const READY = { state: 'ready', site: SITE, user: 'Me', tokenKind: 'scoped', canEdit: false, configure: '/plugin configure jira@claude-mods' }
+
+// Answers the stand-in's calls from `world`, and records them.
+function jiraWorld(on: any, world: World, opts: { isPlaced?: boolean } = {}) {
+  const calls: { what: string; arg: any }[] = []
+  if (opts.isPlaced !== false) on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('http.fetch', (_: unknown, e: any) => {
+    const what = String(e.url).replace('https://jira-stub.test/', '')
+    const arg = JSON.parse(String(e.init?.body ?? 'null'))
+    calls.push({ what, arg })
+    const value =
+      what === 'access'
+        ? (world.access ?? READY)
+        : what === 'issue'
+          ? { value: world.issue }
+          : what === 'recent'
+            ? { value: world.recent ?? [] }
+            : { value: world.found ?? [] }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(value) } }
   })
   return calls
 }
 
-async function openIssue($: Parameters<Parameters<typeof test>[1]>[0]) {
+async function openIssue($: any, href = HREF) {
   const msg = await $.ui.mount({
     plugin: 'jira-viewer',
     component: 'AssistantMessage',
     requestId: 'm1',
     surface: 'desktop',
-    props: { text: `Mirá [PROJ-2254](${HREF})`, isFirstOfReply: true },
+    props: { text: `Mirá [PROJ-2254](${href})`, isFirstOfReply: true },
   })
-  await msg.press({ key: 'msg-m1', link: { href: HREF } })
+  await msg.press({ key: 'msg-m1', link: { href } })
   await msg.unmount()
 }
 
-test('clicking a Jira link in a reply opens the pane with the issue', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  jiraStub(on, issue)
+const startSession = async ($: any, on: any) => {
+  on('command.register', () => ({ value: { command: 'jira' } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+}
+
+test('clicking a Jira link opens the issue, read through the jira mod, with no editing', { plugins: [JIRA] }, async ($, on) => {
+  const calls = jiraWorld(on, { issue: ISSUE })
   await openIssue($)
 
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await pane.find({ type: 'Text', text: /Login leaks/ }))?.text).toBe('Login leaks passwords')
-  expect((await pane.find({ type: 'Text', text: /CRITERIOS/ }))?.text).toBe('CRITERIOS DE ACEPTACIÓN')
-  expect((await pane.find({ type: 'Text', text: /⇈/ }))?.text).toBe('⇈')
-  await pane.unmount()
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect((await pane.find({ type: 'Text', text: /Login leaks/ }))?.text).toBe('Login leaks passwords')
+    expect((await pane.find({ type: 'Text', text: /CRITERIOS/ }))?.text).toBe('CRITERIOS DE ACEPTACIÓN')
+    expect((await pane.find({ type: 'Text', text: /⇈/ }))?.text).toBe('⇈')
+    expect((await pane.find({ type: 'Text', text: /Solo lectura/ }))?.text).toBe('Solo lectura · token acotado de Me')
+    for (const field of ['status', 'assignee', 'priority', 'description', 'acceptance'])
+      expect(await pane.find({ type: 'Button', key: `edit-${field}` })).toBeUndefined()
+    await pane.unmount()
+  }
+  expect(calls.map(c => c.what)).toEqual(['access', 'issue'])
+  expect(calls[1]?.arg).toEqual({ key: 'PROJ-2254' })
 })
 
-test('editing a block of the acceptance criteria saves it to Jira', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-acceptance' })
-  await pane.press({ key: 'blk-edit-0' })
-  await pane.input({ key: 'blk-input', text: '- New AC' })
-  await pane.press({ key: 'save-acceptance' })
-
-  const write = calls.find(c => c.argv[2] === 'set')
-  expect(write?.argv.slice(1)).toEqual(['PROJ-2254', 'set', 'acceptance'])
-  expect(write?.stdin).toBe('- New AC')
-  expect(await pane.find({ type: 'Text', text: /Guardando/ })).toBeUndefined()
-  await pane.unmount()
-})
-
-const LONG =
-  'Hoy un evento tiene un solo cupo y esta línea es bastante más larga que el ancho del panel.\n\n' +
-  '## Un título\n\n' +
-  '- Un ítem de lista largo, que pasa del ancho del panel.\n' +
-  '  - Un ítem anidado.\n' +
-  '- Otro ítem corto.\n\n' +
-  'Línea con salto forzado  \nque sigue en el mismo párrafo.\n\n' +
-  '```\ncódigo\n\nque no se toca\n```\n\n' +
-  '| a | b |\n|---|---|\n| 1 | 2 |'
-
-test('a text field round-trips unchanged through the block editor', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: { ...ISSUE, description: LONG } }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-description' })
-  await pane.press({ key: 'save-description' })
-
-  expect(calls.find(c => c.argv[2] === 'set')?.stdin).toBe(LONG)
-  await pane.unmount()
-})
-
-test('blocks can be added, moved and removed before saving', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: { ...ISSUE, description: 'Primero\n\n- a\n- b' } }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-description' })
-  // Blocks: [Primero, - a, - b]. Add "- c" after "- b", move "- a" down, drop "Primero".
-  await pane.press({ key: 'blk-add-2' })
-  await pane.input({ key: 'blk-input', text: '- c' })
-  await pane.press({ key: 'blk-down-1' })
-  await pane.press({ key: 'blk-del-0' })
-  await pane.press({ key: 'save-description' })
-
-  expect(calls.find(c => c.argv[2] === 'set')?.stdin).toBe('- b\n- a\n- c')
-  await pane.unmount()
-})
-
-test('an emptied block disappears and a paragraph after a list keeps its blank line', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: { ...ISSUE, description: '- a\n- b' } }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-description' })
-  await pane.press({ key: 'blk-edit-0' })
-  await pane.input({ key: 'blk-input', text: '   ' })
-  await pane.press({ key: 'blk-add-0' })
-  await pane.input({ key: 'blk-input', text: 'Párrafo final' })
-  await pane.press({ key: 'save-description' })
-
-  expect(calls.find(c => c.argv[2] === 'set')?.stdin).toBe('- b\n\nPárrafo final')
-  await pane.unmount()
-})
-
-test('cancel leaves Jira untouched', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-description' })
-  await pane.press({ key: 'blk-edit-0' })
-  await pane.input({ key: 'blk-input', text: 'changed' })
-  await pane.press({ key: 'cancel-description' })
-
-  expect(calls.some(c => c.argv[2] === 'set')).toBe(false)
-  expect((await pane.find({ type: 'Text', text: /Steps here/ })) === undefined).toBe(true) // drawn by Markdown
-  await pane.unmount()
-})
-
-test('picking a status runs the transition and redraws', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  const calls = jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await pane.press({ key: 'edit-status' })
-  await pane.select({ key: 'pick-status', value: '31' })
-
-  expect(calls.find(c => c.argv[2] === 'set')?.argv.slice(2)).toEqual(['set', 'status', '31'])
-  expect((await pane.find({ type: 'Text', text: /Finalizada/ }))?.text).toBe('● Finalizada')
-  await pane.unmount()
-})
-
-test('a tool call naming the open issue refreshes the pane', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  jiraStub(on, issue)
+test('a tool call naming the open issue refreshes the pane', { plugins: [JIRA] }, async ($, on) => {
+  const world: World = { issue: ISSUE }
+  jiraWorld(on, world)
   on('tool.call', () => ({ result: {} }))
   await openIssue($)
 
-  issue.current = { ...ISSUE, summary: 'Renamed by an agent' }
-  await $.tool.call({ tool: 'mcp__jira__jira_put', path: '/rest/api/3/issue/PROJ-2254' })
+  world.issue = { ...ISSUE, summary: 'Renamed by an agent' }
+  await $.tool.call({ tool: 'mcp__jira__issue', key: 'PROJ-2254' })
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /Renamed/ }))?.text).toBe('Renamed by an agent')
   await pane.unmount()
 })
 
-const CARD = (key: string, summary: string) => ({
-  key,
-  url: `https://example.atlassian.net/browse/${key}`,
-  summary,
-  type: 'Historia',
-  isBug: false,
-  status: 'Tareas por hacer',
-  statusCategory: 'new',
-  assignee: '',
-  priority: 'Medium',
-})
-
-test('/jira with no key opens search with my recent issues, and a search replaces them', { options: OPTIONS }, async ($, on) => {
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('command.register', () => ({ value: { command: 'jira' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('process.run', (_, e) => {
-    const argv = [...e.argv].slice(2)
-    if (argv[1] === 'recent') return ok({ cards: [CARD('PROJ-1', 'Mine one'), CARD('PROJ-2', 'Mine two')] })
-    if (argv[1] === 'jql') {
-      jqls.push(e.init?.stdin ?? '')
-      return ok({ cards: [CARD('PROJ-9', 'Found by search')] })
-    }
-    return ok(ISSUE)
+test('/jira with no key opens search with my recent issues, and a search replaces them', { plugins: [JIRA] }, async ($, on) => {
+  const calls = jiraWorld(on, {
+    issue: ISSUE,
+    recent: [CARD('PROJ-1', 'Mine one'), CARD('PROJ-2', 'Mine two')],
+    found: [CARD('PROJ-9', 'Found by search')],
   })
-  const jqls: string[] = []
   const prompts: string[] = []
-  on('model.complete', (_, e) => {
+  on('model.complete', (_: unknown, e: any) => {
     prompts.push(String(e.prompt))
     return {
       value: {
@@ -242,17 +167,17 @@ test('/jira with no key opens search with my recent issues, and a search replace
     }
   })
 
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await startSession($, on)
   await $.command.run({ command: 'jira', args: '' })
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await pane.find({ type: 'Text', text: /MIS ÚLTIMOS/ }))?.text).toBe('MIS ÚLTIMOS TICKETS CREADOS')
   expect(await pane.find({ type: 'Button', key: 'card-PROJ-1' })).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /Solo lectura/ }))?.text).toBe('Solo lectura · token acotado de Me')
 
   await pane.input({ key: 'search', text: 'login bugs', kind: 'submit' })
   expect(prompts[0]).toContain('Request: login bugs')
-  expect(jqls).toEqual(['type = Error AND text ~ "login" ORDER BY created DESC'])
-  expect((await pane.find({ type: 'Text', text: /RESULTADOS/ }))?.text).toBe('RESULTADOS')
+  expect(calls.filter(c => c.what === 'search').map(c => c.arg.jql)).toEqual(['type = Error AND text ~ "login" ORDER BY created DESC'])
   expect((await pane.find({ type: 'Text', text: /Bugs de login/ }))?.text).toBe('Bugs de login.')
   expect(await pane.find({ type: 'Button', key: 'card-PROJ-9' })).toBeDefined()
 
@@ -261,23 +186,19 @@ test('/jira with no key opens search with my recent issues, and a search replace
   await pane.unmount()
 })
 
-const typed = (text: string) =>
-  ({ text, wait: false, origin: { kind: 'composer' } }) as Parameters<
-    Parameters<Parameters<typeof test>[1]>[0]['prompt']['submit']
-  >[0]
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' } }) as any
 
-test('the open issue rides along with what the person types, until taken out', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  jiraStub(on, issue)
+test('the open issue rides along with what the person types, until taken out', { plugins: [JIRA] }, async ($, on) => {
+  jiraWorld(on, { issue: ISSUE })
   const seen: (readonly string[] | undefined)[] = []
-  on('prompt.submit', (_, e) => {
+  on('prompt.submit', (_: unknown, e: any) => {
     seen.push(e.context)
     return { text: e.text, context: e.context }
   })
 
   await $.prompt.submit(typed('sin nada abierto'))
   await openIssue($)
-  await $.prompt.submit(typed('editá esta historia'))
+  await $.prompt.submit(typed('qué falta en esta historia'))
 
   const band = await $.ui.mount({
     plugin: 'jira-viewer',
@@ -298,8 +219,8 @@ test('the open issue rides along with what the person types, until taken out', {
   expect(seen[2]).toBeUndefined()
 })
 
-test('a reply without Jira links is left to the engine', { options: OPTIONS }, async ($, on) => {
-  on('ui.render', ($, e) => {
+test('a reply without Jira links is left to the engine', { plugins: [JIRA] }, async ($, on) => {
+  on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
   })
@@ -314,69 +235,51 @@ test('a reply without Jira links is left to the engine', { options: OPTIONS }, a
   await msg.unmount()
 })
 
-test('the terminal hides text editing but keeps the pickers', { options: OPTIONS }, async ($, on) => {
-  const issue = { current: ISSUE }
-  jiraStub(on, issue)
-  await openIssue($)
-
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await pane.find({ type: 'Button', key: 'edit-description' })).toBeUndefined()
-  expect(await pane.find({ type: 'Button', key: 'edit-acceptance' })).toBeUndefined()
-  expect(await pane.find({ type: 'Button', key: 'edit-status' })).toBeDefined()
-  await pane.unmount()
-
-  const desk = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await desk.find({ type: 'Button', key: 'edit-description' })).toBeDefined()
-  await desk.unmount()
-})
-
-test('a pane that cannot be drawn says why instead of failing silently', { options: OPTIONS }, async ($, on) => {
+test('a pane that cannot be drawn says why instead of failing silently', { plugins: [JIRA] }, async ($, on) => {
   const toasts: string[] = []
+  jiraWorld(on, { issue: ISSUE }, { isPlaced: false })
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'terminal de 100 columnas, hacen falta 144' } }))
-  on('ui.toast', (_, e) => {
+  on('ui.toast', (_: unknown, e: any) => {
     toasts.push(String(e.text))
     return { value: undefined }
   })
-  on('process.run', () => ok(ISSUE))
   await openIssue($)
   expect(toasts.some(t => t.includes('144'))).toBe(true)
 })
 
-test('an unconfigured plugin loads and says how to configure it, without calling Jira', async ($, on) => {
-  const runs: string[][] = []
+test('without the jira mod the pane says to install it', async ($, on) => {
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('command.register', () => ({ value: { command: 'jira' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('process.run', (_, e) => {
-    runs.push([...e.argv])
-    return ok({ cards: [] })
-  })
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await startSession($, on)
   await $.command.run({ command: 'jira', args: '' })
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const msg = await pane.find({ type: 'Text', text: /Falta configurar/ })
-  expect(msg?.text).toContain('/plugin configure jira-viewer@claude-mods')
-  expect(msg?.text).toContain('token de API')
-  expect(runs).toEqual([])
+  expect((await pane.find({ type: 'Text', text: /no está instalado/ }))?.text).toContain('/plugin install jira@claude-mods')
   await pane.unmount()
 })
 
-test('the configured site and credentials reach the script through its environment', { options: OPTIONS }, async ($, on) => {
-  const envs: (Record<string, string> | undefined)[] = []
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('command.register', () => ({ value: { command: 'jira' } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('process.run', (_, e) => {
-    envs.push(e.init?.env as Record<string, string> | undefined)
-    return ok({ cards: [] })
+test('an unconfigured jira mod is named with how to configure it, and Jira is not read', { plugins: [JIRA] }, async ($, on) => {
+  const calls = jiraWorld(on, {
+    issue: ISSUE,
+    access: { state: 'unconfigured', missing: ['email', 'token de API'], configure: '/plugin configure jira@claude-mods' },
   })
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await startSession($, on)
   await $.command.run({ command: 'jira', args: '' })
 
-  expect(envs[0]?.JIRA_BASE_URL).toBe('https://example.atlassian.net')
-  expect(envs[0]?.JIRA_EMAIL).toBe('me@example.com')
-  expect(envs[0]?.JIRA_API_TOKEN).toBe('test-token')
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const msg = (await pane.find({ type: 'Text', text: /Falta configurar/ }))?.text
+  expect(msg).toContain('Falta configurar el mod jira (email, token de API): /plugin configure jira@claude-mods')
+  expect(calls.map(c => c.what)).toEqual(['access'])
+  await pane.unmount()
+})
+
+test('a link to another Jira site is refused before reading it', { plugins: [JIRA] }, async ($, on) => {
+  const calls = jiraWorld(on, { issue: ISSUE })
+  await openIssue($, 'https://other.atlassian.net/browse/PROJ-2254')
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ type: 'Text', text: /otro|configurado para/ }))?.text).toContain(
+    `pero el mod jira está configurado para ${SITE}`,
+  )
+  expect(calls.map(c => c.what)).toEqual(['access'])
+  await pane.unmount()
 })

@@ -7,7 +7,8 @@ Mods for the Claude Code terminal. Each mod lives in its own folder under `plugi
 | Mod | What it does |
 | --- | --- |
 | [`path-links`](plugins/path-links) | Turns local file and folder paths in assistant replies into `file://` links. Ctrl+click opens a folder in Windows Explorer and a file in its default app. Only paths that exist on disk are linked; code blocks, existing links, placeholders such as `<initiative>/`, a lone `/` and words that start with `/` (routes or commands such as `/api/x`, other than Git Bash paths like `/c/Users/...`) are left alone. Relative paths resolve against the session's working directory, and a bare file name nested under a folder in a list resolves inside that folder. A name the agent mentions without its folder (`Mercado.md`, `Notas/Mercado de capitales.md`) resolves against the paths and folders the session already used (tool inputs, `cd` targets, tool results, messages, in Windows or Git Bash spelling); when two different files match, nothing is linked. |
-| [`jira-viewer`](plugins/jira-viewer) | Shows Jira issues in a side pane next to the chat: preview, edit fields in place and search in natural language. Works with any Jira Cloud site; installing it asks for the site URL, email and API token. |
+| [`jira`](plugins/jira) | Read-only Jira Cloud tools for Claude: read an issue, search with JQL, list a project's boards and see a board by column. Works with any Jira Cloud site; installing it asks for the site URL, email and API token, which never reach the model. Other mods read Jira through it. |
+| [`jira-viewer`](plugins/jira-viewer) | Shows Jira issues in a side pane next to the chat: preview and search in natural language, read-only for now. Reads Jira through the `jira` mod, so it needs that one installed. |
 
 ## Install
 
@@ -31,8 +32,8 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 ## Development
 
 ```
-claude plugin validate plugins/path-links
-claude plugin test plugins/path-links
+claude plugin validate plugins/<mod>
+claude plugin test plugins/<mod>
 ```
 
 ## License

@@ -1,30 +1,41 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Card, Edit, JiraIssue, Option, Peek, PickField, Search, TextField } from '../types'
+import type { Access, Card, JiraIssue, Peek, Search } from '../types'
+
+// The pane reads Jira through the jira mod (`$.jira`), which holds the site and
+// the token: this mod has no credentials of its own. This version only reads.
 
 const PANE = 'jira-viewer'
-// The person's Jira site and credentials, from the plugin's userConfig options.
-// register() fills it on every load; the token only goes to the script's env.
-type Settings = { base: string; email: string; token: string; acField: string }
-let settings: Settings = { base: '', email: '', token: '', acField: '' }
+const INSTALL_JIRA = '/plugin install jira@claude-mods'
 
-function readSettings(options: Readonly<Record<string, unknown>>): Settings {
-  const s = (k: string) => (typeof options[k] === 'string' ? (options[k] as string).trim() : '')
-  return { base: s('base_url').replace(/\/+$/, ''), email: s('email'), token: s('api_token'), acField: s('acceptance_field') }
+// The part of the jira mod's noun this pane calls (its contract is the jira mod's
+// types/index.d.ts; kept to what is used, so the pane still loads without it).
+type Result<T> = { value: T; error?: undefined } | { error: string; value?: undefined }
+type JiraAccess =
+  | { state: 'unconfigured'; missing: string[]; configure: string }
+  | { state: 'failed'; site: string; error: string; configure: string }
+  | { state: 'ready'; site: string; user: string; tokenKind: 'scoped' | 'classic'; configure: string }
+type JiraApi = {
+  access: () => Promise<JiraAccess>
+  issue: (input: { key: string }) => Promise<Result<JiraIssue>>
+  search: (input: { jql: string; limit?: number }) => Promise<Result<Card[]>>
+  recent: (input?: { limit?: number }) => Promise<Result<Card[]>>
 }
+
+// `$.jira` is there only while the jira mod is installed and loaded: a call
+// without it throws, and the pane says to install it.
+type WithJira = EngineInterface & { jira: JiraApi }
+const MISSING_MOD = `Este panel lee Jira con el mod jira, que no está instalado: ${INSTALL_JIRA}`
+
 // Change a tag when that value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const peek = atom({ plugin: 'jira-viewer', key: 'peek' } as const, { phase: 'idle' } as Peek, {
-  shape: 'peek-2',
-})
-const edit = atom({ plugin: 'jira-viewer', key: 'edit' } as const, { field: 'none' } as Edit, {
-  shape: 'edit-2',
-})
+const peek = atom({ plugin: 'jira-viewer', key: 'peek' } as const, { phase: 'idle' } as Peek, { shape: 'peek-3' })
 const search = atom({ plugin: 'jira-viewer', key: 'search' } as const, { phase: 'recent-loading' } as Search, {
   shape: 'search-2',
 })
 const excluded = atom({ plugin: 'jira-viewer', key: 'excluded' } as const, '', { shape: 'excluded-1' })
+const access = atom({ plugin: 'jira-viewer', key: 'access' } as const, { state: 'unknown' } as Access, { shape: 'access-1' })
 
 // What the model reads beside each prompt while an issue is open, the way an
 // IDE shares the open file. Kept short: the agent reads Jira for the content.
@@ -32,7 +43,7 @@ function issueContext(it: JiraIssue): string {
   return [
     `The user has Jira issue ${it.key} open in the jira-viewer side pane: "${it.summary}" (${it.type}, status "${it.status}", ${it.url}).`,
     `When they say "this story", "this issue", "esta historia", "este ticket" or similar without naming another issue, they mean ${it.key}.`,
-    'The pane may lag Jira by a few seconds: read the issue from Jira before editing it. This may or may not be relevant to the current request.',
+    'The pane may lag Jira by a few seconds: read the issue with the jira tools for its full, current content. This may or may not be relevant to the current request.',
   ].join('\n')
 }
 
@@ -101,130 +112,61 @@ function typeColorOf(type: string, isBug: boolean): string {
   return TYPE_COLOR[name] ?? (isBug ? RED : 'inactive')
 }
 
-const FIELD_LABEL: Record<PickField | TextField, string> = {
-  status: 'estado',
-  assignee: 'persona asignada',
-  priority: 'prioridad',
-  description: 'descripción',
-  acceptance: 'criterios de aceptación',
-}
-
 // Last width the transcript was laid out at, to size the pane to ~25%.
 let lastColumns = 0
 
-// The pane's width: ~25% of the transcript.
 function paneColumns(): { columns?: number } {
   if (lastColumns <= 0) return {}
   return { columns: Math.max(32, Math.round(lastColumns * 0.25)) }
 }
 
-// --- Block editing ------------------------------------------------------------
-// The terminal's Input draws only the line the cursor is on, so a long field is
-// edited by blocks: each paragraph, heading, list item, table or code fence is
-// shown whole (wrapped) and opened alone in a small field. Saving joins the
-// blocks back: list items one per line, everything else a blank line apart.
-const LIST_MARK = /^(\s*)([-*+]|\d+[.)])\s+/
-const FENCE = /^\s*```/
-const HEADING = /^#{1,6}\s/
-const TABLE = /^\s*\|/
-
-function toBlocks(md: string): string[] {
-  const lines = md.replace(/\r\n/g, '\n').split('\n')
-  const blocks: string[] = []
-  let i = 0
-  const starts = (l: string) => LIST_MARK.test(l) || FENCE.test(l) || HEADING.test(l) || TABLE.test(l)
-  while (i < lines.length) {
-    const line = lines[i]
-    if (!line.trim()) {
-      i++
-      continue
-    }
-    if (FENCE.test(line)) {
-      const body = [line]
-      i++
-      while (i < lines.length && !FENCE.test(lines[i])) body.push(lines[i++])
-      if (i < lines.length) body.push(lines[i++])
-      blocks.push(body.join('\n'))
-      continue
-    }
-    if (TABLE.test(line)) {
-      const body: string[] = []
-      while (i < lines.length && TABLE.test(lines[i])) body.push(lines[i++])
-      blocks.push(body.join('\n'))
-      continue
-    }
-    if (HEADING.test(line)) {
-      blocks.push(line)
-      i++
-      continue
-    }
-    // A list item keeps its continuation lines; a paragraph its hard breaks.
-    const body = [line]
-    i++
-    while (i < lines.length && lines[i].trim() && !starts(lines[i])) body.push(lines[i++])
-    blocks.push(body.join('\n'))
-  }
-  return blocks
-}
-
-function fromBlocks(blocks: string[]): string {
-  const kept = blocks.map(b => b.replace(/\s+$/, '')).filter(b => b.trim())
-  return kept
-    .map((b, i) => (i === 0 ? b : (LIST_MARK.test(kept[i - 1]) && LIST_MARK.test(b) ? '\n' : '\n\n') + b))
-    .join('')
-}
-
-type ScriptOut = { error?: string; ok?: boolean; options?: Option[]; cards?: Card[] } & Partial<JiraIssue>
-
-const CONFIGURE = '/plugin configure jira-viewer@claude-mods'
-
-// What the person still has to set before the pane can reach Jira.
-function missingSettings(): string[] {
-  return [
-    ['URL de Jira', settings.base],
-    ['email', settings.email],
-    ['token de API', settings.token],
-  ].filter(([, v]) => !v).map(([n]) => n as string)
-}
-
-async function runScript($: EngineInterface, args: string[], stdin?: string): Promise<ScriptOut> {
-  const missing = missingSettings()
-  if (missing.length) return { error: `Falta configurar el plugin (${missing.join(', ')}). Ejecutá ${CONFIGURE}` }
+// Asks the jira mod what the token reaches, for the pane's footer; an error
+// message when there is no way to Jira yet.
+async function checkAccess($: EngineInterface): Promise<string | undefined> {
+  let a: JiraAccess
   try {
-    const script = `${$.plugin.root}/scripts/jira_viewer.py`
-    const ran = await $.process.run(['python', script, ...args], {
-      timeoutMs: 45_000,
-      env: {
-        PYTHONIOENCODING: 'utf-8',
-        JIRA_BASE_URL: settings.base,
-        JIRA_EMAIL: settings.email,
-        JIRA_API_TOKEN: settings.token,
-        JIRA_AC_FIELD: settings.acField,
-      },
-      ...(stdin !== undefined ? { stdin } : {}),
-    })
-    const text = ran.stdout.trim()
-    if (!text) return { error: ran.stderr.trim() || 'Respuesta vacía' }
-    return JSON.parse(text) as ScriptOut
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) }
-  }
-}
-
-function baseOf(url: string): string {
-  try {
-    return new URL(url).origin
+    a = await ($ as WithJira).jira.access()
   } catch {
-    return settings.base
+    await update($, access, (): Access => ({ state: 'missing-mod' }))
+    return MISSING_MOD
   }
+  const next: Access =
+    a.state === 'ready'
+      ? { state: 'ready', site: a.site, user: a.user, tokenKind: a.tokenKind }
+      : a.state === 'unconfigured'
+        ? { state: 'unconfigured', missing: a.missing, configure: a.configure }
+        : { state: 'failed', error: a.error, configure: a.configure }
+  await update($, access, (): Access => next)
+  if (a.state === 'unconfigured') return `Falta configurar el mod jira (${a.missing.join(', ')}): ${a.configure}`
+  if (a.state === 'failed') return a.error
+  return undefined
 }
+
+const pick = (it: JiraIssue): JiraIssue => ({
+  key: it.key,
+  url: it.url,
+  summary: it.summary,
+  type: it.type,
+  isBug: it.isBug,
+  status: it.status,
+  statusCategory: it.statusCategory,
+  assignee: it.assignee,
+  priority: it.priority,
+  description: it.description,
+  acceptance: it.acceptance,
+  hasAcceptance: it.hasAcceptance,
+  extra: it.extra.map(x => ({ label: x.label, md: x.md })),
+})
 
 async function fetchPeek($: EngineInterface, base: string, key: string): Promise<Peek> {
   const url = `${base}/browse/${key}`
-  const got = await runScript($, [base, key])
-  return got.error || !got.key
-    ? { phase: 'error', key, url, message: got.error ?? 'Respuesta vacía' }
-    : { phase: 'ready', issue: got as JiraIssue }
+  const problem = await checkAccess($)
+  if (problem) return { phase: 'error', key, url, message: problem }
+  const a = await read($, access)
+  if (a.state === 'ready' && base !== a.site)
+    return { phase: 'error', key, url, message: `Este ticket es de ${base}, pero el mod jira está configurado para ${a.site}` }
+  const got = await ($ as WithJira).jira.issue({ key })
+  return got.error !== undefined ? { phase: 'error', key, url, message: got.error } : { phase: 'ready', issue: pick(got.value) }
 }
 
 function keyOf(p: Peek): string {
@@ -240,10 +182,14 @@ function openPane($: EngineInterface, title: string): Promise<void> {
   })
 }
 
+async function siteOf($: EngineInterface): Promise<string> {
+  const a = await read($, access)
+  return a.state === 'ready' ? a.site : ''
+}
+
 async function show($: EngineInterface, base: string, key: string) {
   const url = `${base}/browse/${key}`
   const opened = openPane($, key)
-  await update($, edit, (): Edit => ({ field: 'none' }))
   await update($, peek, (): Peek => ({ phase: 'loading', key, url }))
   await opened
 
@@ -261,6 +207,14 @@ async function refresh($: EngineInterface, key: string, base: string) {
     if (cur.phase === 'ready' && JSON.stringify(cur.issue) === JSON.stringify(next.issue)) return cur
     return next
   })
+}
+
+function baseOf(url: string): string {
+  try {
+    return new URL(url).origin
+  } catch {
+    return ''
+  }
 }
 
 const POLL_MS = 20_000
@@ -296,7 +250,6 @@ async function afterTool($: EngineInterface, input: unknown) {
 // The empty state: open the pane on the search view with my latest issues.
 async function openSearch($: EngineInterface) {
   const opened = openPane($, 'Jira')
-  await update($, edit, (): Edit => ({ field: 'none' }))
   await update($, peek, (): Peek => ({ phase: 'idle' }))
   await update($, search, (): Search => ({ phase: 'recent-loading' }))
   await opened
@@ -305,7 +258,6 @@ async function openSearch($: EngineInterface) {
 
 // From an issue back to the search view, keeping the last results.
 async function backToSearch($: EngineInterface) {
-  await update($, edit, (): Edit => ({ field: 'none' }))
   await update($, peek, (): Peek => ({ phase: 'idle' }))
   const s = await read($, search)
   if (s.phase === 'recent-loading') await loadRecent($)
@@ -313,10 +265,11 @@ async function backToSearch($: EngineInterface) {
 
 async function loadRecent($: EngineInterface) {
   await update($, search, (): Search => ({ phase: 'recent-loading' }))
-  const res = await runScript($, [settings.base, 'recent'])
+  const problem = await checkAccess($)
+  const res = problem ? { error: problem } : await ($ as WithJira).jira.recent({ limit: 5 })
   await update($, search, (cur): Search => {
     if (cur.phase !== 'recent-loading') return cur
-    return res.error ? { phase: 'error', query: '', message: res.error } : { phase: 'recent', cards: res.cards ?? [] }
+    return res.error !== undefined ? { phase: 'error', query: '', message: res.error } : { phase: 'recent', cards: res.value ?? [] }
   })
 }
 
@@ -344,6 +297,8 @@ function textJql(query: string): string {
   return `text ~ "${query.replace(/["\\]/g, ' ')}" ORDER BY updated DESC`
 }
 
+const SEARCH_LIMIT = 15
+
 // Natural-language search: Claude writes the JQL, Jira runs it (no Rovo credits).
 async function runSearch($: EngineInterface, raw: string) {
   const query = raw.trim()
@@ -351,6 +306,8 @@ async function runSearch($: EngineInterface, raw: string) {
   await update($, search, (): Search => ({ phase: 'searching', query }))
   let next: Search
   try {
+    const problem = await checkAccess($)
+    if (problem) throw new Error(problem)
     const today = new Date().toISOString().slice(0, 10)
     const reply = await $.model.complete({
       model: 'haiku',
@@ -363,15 +320,16 @@ async function runSearch($: EngineInterface, raw: string) {
 
     let jql = plan?.jql ?? textJql(query)
     let answer = plan?.answer ?? `Búsqueda de texto: «${query}».`
-    let res = await runScript($, [settings.base, 'jql'], jql)
-    if (plan && (res.error || (res.cards ?? []).length === 0)) {
+    let res = await ($ as WithJira).jira.search({ jql, limit: SEARCH_LIMIT })
+    if (plan && (res.error !== undefined || res.value.length === 0)) {
       jql = textJql(query)
       answer = `No encontré resultados con la interpretación; busqué el texto «${query}».`
-      res = await runScript($, [settings.base, 'jql'], jql)
+      res = await ($ as WithJira).jira.search({ jql, limit: SEARCH_LIMIT })
     }
-    next = res.error
-      ? { phase: 'error', query, message: res.error }
-      : { phase: 'results', query, answer, jql, cards: res.cards ?? [] }
+    next =
+      res.error !== undefined
+        ? { phase: 'error', query, message: res.error }
+        : { phase: 'results', query, answer, jql, cards: res.value }
   } catch (err) {
     next = { phase: 'error', query, message: err instanceof Error ? err.message : String(err) }
   }
@@ -379,120 +337,7 @@ async function runSearch($: EngineInterface, raw: string) {
   await update($, search, cur => (cur.phase === 'searching' && cur.query === query ? next : cur))
 }
 
-async function cancelEdit($: EngineInterface) {
-  await update($, edit, (): Edit => ({ field: 'none' }))
-}
-
-async function startText($: EngineInterface, field: TextField) {
-  const p = await read($, peek)
-  if (p.phase !== 'ready') return
-  await update($, edit, (): Edit => ({
-    field,
-    key: p.issue.key,
-    phase: 'editing',
-    blocks: toBlocks(field === 'description' ? p.issue.description : p.issue.acceptance),
-  }))
-}
-
-type TextEdit = Extract<Edit, { field: TextField }>
-
-// Applies a change to the text field being edited; anything else is left as is.
-async function editBlocks($: EngineInterface, fn: (cur: TextEdit) => TextEdit) {
-  await update($, edit, cur => (cur.field === 'description' || cur.field === 'acceptance' ? fn(cur) : cur))
-}
-
-// Opens one block in the small field.
-function openBlock($: EngineInterface, i: number) {
-  return editBlocks($, cur => ({ ...cur, active: i }))
-}
-
-// A submitted block replaces the old one; an empty one is removed.
-function setBlock($: EngineInterface, i: number, text: string) {
-  return editBlocks($, cur => {
-    const blocks = [...cur.blocks]
-    if (text.trim()) blocks[i] = text.replace(/\s+$/, '')
-    else blocks.splice(i, 1)
-    return { ...cur, blocks, active: undefined }
-  })
-}
-
-// Inserts an empty block after `i` (-1 = at the top) and opens it.
-function addBlock($: EngineInterface, i: number) {
-  return editBlocks($, cur => {
-    const blocks = [...cur.blocks]
-    blocks.splice(i + 1, 0, '')
-    return { ...cur, blocks, active: i + 1 }
-  })
-}
-
-function removeBlock($: EngineInterface, i: number) {
-  return editBlocks($, cur => ({ ...cur, blocks: cur.blocks.filter((_, j) => j !== i), active: undefined }))
-}
-
-function moveBlock($: EngineInterface, i: number, by: -1 | 1) {
-  return editBlocks($, cur => {
-    const j = i + by
-    if (j < 0 || j >= cur.blocks.length) return cur
-    const blocks = [...cur.blocks]
-    ;[blocks[i], blocks[j]] = [blocks[j], blocks[i]]
-    return { ...cur, blocks, active: undefined }
-  })
-}
-
-async function saveText($: EngineInterface) {
-  const cur = await read($, edit)
-  if (cur.field !== 'description' && cur.field !== 'acceptance') return
-  if (cur.phase === 'saving') return
-  const p = await read($, peek)
-  if (p.phase !== 'ready' || p.issue.key !== cur.key) return
-  const base = baseOf(p.issue.url)
-  await update($, edit, (): Edit => ({ ...cur, phase: 'saving', active: undefined, error: undefined }))
-  const res = await runScript($, [base, cur.key, 'set', cur.field], fromBlocks(cur.blocks))
-  if (res.error) {
-    await update($, edit, (): Edit => ({ ...cur, phase: 'editing', error: res.error }))
-    return
-  }
-  await refresh($, cur.key, base)
-  await update($, edit, (): Edit => ({ field: 'none' }))
-  void $.ui.toast(`${cur.key}: ${FIELD_LABEL[cur.field]} actualizada en Jira`)
-}
-
-async function startPick($: EngineInterface, field: PickField) {
-  const p = await read($, peek)
-  if (p.phase !== 'ready') return
-  const key = p.issue.key
-  await update($, edit, (): Edit => ({ field, key, phase: 'loading', options: [] }))
-  const res = await runScript($, [baseOf(p.issue.url), key, 'options', field])
-  await update($, edit, (cur): Edit => {
-    if (cur.field !== field || cur.phase !== 'loading') return cur
-    return res.error || !res.options
-      ? { field: 'none', error: `No se pudieron cargar las opciones de ${FIELD_LABEL[field]}: ${res.error ?? ''}` }
-      : { field, key, phase: 'choosing', options: res.options }
-  })
-}
-
-async function choose($: EngineInterface, field: PickField, value: string) {
-  const cur = await read($, edit)
-  if (cur.field !== field || cur.phase !== 'choosing') return
-  const p = await read($, peek)
-  if (p.phase !== 'ready' || p.issue.key !== cur.key) return
-  const current = field === 'assignee' ? p.issue.assigneeId : field === 'priority' ? p.issue.priorityId : ''
-  if (field !== 'status' && value === current) return cancelEdit($)
-  const base = baseOf(p.issue.url)
-  await update($, edit, (): Edit => ({ ...cur, phase: 'saving' }))
-  const res = await runScript($, [base, cur.key, 'set', field, value])
-  if (res.error) {
-    await update($, edit, (): Edit => ({ ...cur, phase: 'choosing', error: res.error }))
-    return
-  }
-  await refresh($, cur.key, base)
-  await update($, edit, (): Edit => ({ field: 'none' }))
-  const label = cur.options.find(o => o.value === value)?.label ?? value
-  void $.ui.toast(`${cur.key}: ${FIELD_LABEL[field]} → ${label}`)
-}
-
-export const register: Register = (on, options) => {
-  settings = readSettings(options)
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'jira',
@@ -504,10 +349,7 @@ export const register: Register = (on, options) => {
 
   // Closing the pane stops the polling.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) {
-      await update($, peek, (): Peek => ({ phase: 'idle' }))
-      await update($, edit, (): Edit => ({ field: 'none' }))
-    }
+    if (e.id === PANE) await update($, peek, (): Peek => ({ phase: 'idle' }))
     return next(e)
   })
 
@@ -528,7 +370,8 @@ export const register: Register = (on, options) => {
       if (arg) void runSearch($, arg)
       return { text: arg ? `Buscando en Jira: ${arg}` : 'Buscador de Jira abierto.' }
     }
-    void show($, fromUrl?.base ?? settings.base, key)
+    if (!fromUrl) await checkAccess($)
+    void show($, fromUrl?.base ?? (await siteOf($)), key)
     return { text: `Abriendo ${key}…` }
   })
 
@@ -591,15 +434,18 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)
     const { Box, Text, Link, Markdown, Button } = ui
-    // The mobile app draws no fields: there the pane stays read-only.
+    // The mobile app draws no fields: there the search box is left out.
     const Input = 'Input' in ui ? ui.Input : undefined
-    const Select = 'Select' in ui ? ui.Select : undefined
-    const canEdit = Boolean(Input && Select)
-    // The terminal's Input draws one line at a time: long text fields are
-    // edited only where the field is a real text area (desktop, VS Code).
-    const canEditText = canEdit && e.surface !== 'terminal'
     const state = await read($, peek)
-    const ed = await read($, edit)
+    const a = await read($, access)
+
+    // What the token reaches, under every view. This version only reads.
+    const footer =
+      a.state === 'ready' ? (
+        <Text key="access" dimColor size="footnote">
+          {`Solo lectura · token ${a.tokenKind === 'scoped' ? 'acotado' : 'clásico'}${a.user ? ` de ${a.user}` : ''}`}
+        </Text>
+      ) : null
 
     if (state.phase === 'idle') {
       const s = await read($, search)
@@ -633,11 +479,9 @@ export const register: Register = (on, options) => {
         )
       }
       const heading =
-        s.phase === 'results' || s.phase === 'searching'
+        s.phase === 'results' || s.phase === 'searching' || (s.phase === 'error' && s.query)
           ? 'RESULTADOS'
-          : s.phase === 'error' && s.query
-            ? 'RESULTADOS'
-            : 'MIS ÚLTIMOS TICKETS CREADOS'
+          : 'MIS ÚLTIMOS TICKETS CREADOS'
       return (
         <Box flexDirection="column" gap={1} padding={1}>
           <Box flexDirection="row" columnGap={1} alignItems="center">
@@ -676,7 +520,7 @@ export const register: Register = (on, options) => {
                 <Text weight="semibold">
                   {s.cards.length === 0
                     ? 'Sin resultados.'
-                    : `${s.cards.length} ${s.cards.length === 1 ? 'ticket' : 'tickets'}${s.cards.length === 15 ? ' (los 15 primeros)' : ''}`}
+                    : `${s.cards.length} ${s.cards.length === 1 ? 'ticket' : 'tickets'}${s.cards.length === SEARCH_LIMIT ? ` (los ${SEARCH_LIMIT} primeros)` : ''}`}
                 </Text>
                 <Text dimColor mono size="caption">
                   {s.jql}
@@ -686,6 +530,7 @@ export const register: Register = (on, options) => {
             {s.phase === 'recent' && s.cards.length === 0 ? <Text dimColor>Todavía no creaste tickets.</Text> : null}
             {s.phase === 'recent' || s.phase === 'results' ? s.cards.map(cardView) : null}
           </Box>
+          {footer}
         </Box>
       )
     }
@@ -703,148 +548,54 @@ export const register: Register = (on, options) => {
           <Text bold>{state.key}</Text>
           <Text color="error">No se pudo cargar: {state.message}</Text>
           <Link href={state.url} label="Abrir en Jira ↗" />
+          <Button key="back-to-search" plain label="◆ Buscar" onPress={() => void backToSearch($)} />
         </Box>
       )
     }
 
     const it = state.issue
-    const mine = ed.field !== 'none' && ed.key === it.key
     const statusColor =
       it.statusCategory === 'done' ? 'success' : it.statusCategory === 'indeterminate' ? 'suggestion' : 'inactive'
-    const typeColor = typeColorOf(it.type, it.isBug)
     const prio = priorityLook(it.priority)
 
-    const pencil = (field: PickField | TextField) =>
-      (field === 'description' || field === 'acceptance' ? canEditText : canEdit) && !mine ? (
-        <Button
-          key={`edit-${field}`}
-          plain
-          label="✎"
-          onPress={() => void (field === 'description' || field === 'acceptance' ? startText($, field) : startPick($, field))}
-        />
-      ) : null
-
-    // One labelled row of the meta block; swaps to a picker while editing.
-    const meta = (field: PickField, label: string, value: JSX.Element) => {
-      const editing = mine && ed.field === field
-      return (
-        <Box flexDirection="column" gap={0}>
-          <Box flexDirection="row" columnGap={1} alignItems="center">
-            <Box width={11} flexShrink={0}>
-              <Text dimColor size="footnote">
-                {label}
-              </Text>
-            </Box>
-            {editing ? null : value}
-            {pencil(field)}
-          </Box>
-          {editing && ed.field === field && Select ? (
-            <Box flexDirection="column" gap={0} paddingLeft={1}>
-              {ed.phase === 'loading' ? <Text dimColor>Cargando opciones…</Text> : null}
-              {ed.phase === 'saving' ? <Text dimColor>Guardando en Jira…</Text> : null}
-              {ed.phase === 'choosing' ? (
-                <Select
-                  key={`pick-${field}`}
-                  autoFocus
-                  options={ed.options}
-                  value={field === 'assignee' ? it.assigneeId : field === 'priority' ? it.priorityId : undefined}
-                  onSelect={v => void choose($, field, v)}
-                />
-              ) : null}
-              {ed.error ? <Text color="error">{ed.error}</Text> : null}
-              {ed.phase !== 'saving' ? (
-                <Button key={`cancel-${field}`} label="Cancelar" onPress={() => void cancelEdit($)} />
-              ) : null}
-            </Box>
-          ) : null}
+    const meta = (label: string, value: JSX.Element) => (
+      <Box flexDirection="row" columnGap={1} alignItems="center">
+        <Box width={11} flexShrink={0}>
+          <Text dimColor size="footnote">
+            {label}
+          </Text>
         </Box>
-      )
-    }
+        {value}
+      </Box>
+    )
 
-    // A card per field: coloured border + bold header with its pencil.
-    const section = (
-      field: TextField | undefined,
-      icon: string,
-      label: string,
-      md: string,
-      empty: string,
-      accent: string,
-    ) => {
-      const editing = field && mine && ed.field === field ? ed : undefined
-      const lossy = field ? it.lossy[field] : false
-      return (
-        <Box flexDirection="column" gap={1} paddingX={1} paddingY={1} borderStyle="round" borderColor={accent}>
-          <Box flexDirection="row" columnGap={1} alignItems="center">
-            <Text color={accent} weight="bold">
-              {icon}
-            </Text>
-            <Text color={accent} weight="bold" size="body">
-              {label.toUpperCase()}
-            </Text>
-            {field ? pencil(field) : null}
-          </Box>
-          {editing && Input && (editing.field === 'description' || editing.field === 'acceptance') ? (
-            <Box flexDirection="column" gap={1}>
-              {lossy ? (
-                <Text color="warning" size="footnote">
-                  ⚠ Este campo tiene elementos que no se pueden editar acá (imágenes, tablas, menciones o
-                  colores). Si guardás, se pierden.
-                </Text>
-              ) : null}
-              <Text dimColor size="footnote">
-                ✎ edita un bloque · ＋ agrega uno debajo · ↑ ↓ lo mueven · ✕ lo borra. Un ítem empieza con «- ».
-              </Text>
-              <Button key="blk-add-top" plain label="＋ Agregar al principio" onPress={() => void addBlock($, -1)} />
-              {editing.blocks.map((b, i) =>
-                editing.active === i ? (
-                  <Input
-                    key="blk-input"
-                    rows={3}
-                    autoFocus
-                    value={b}
-                    submitLabel="listo"
-                    onSubmit={v => void setBlock($, i, v)}
-                  />
-                ) : (
-                  <Box flexDirection="column" gap={0} paddingLeft={1} borderStyle="quote" borderDimColor>
-                    {b.trim() ? <Markdown text={b} /> : <Text dimColor italic>(vacío)</Text>}
-                    <Box flexDirection="row" columnGap={1}>
-                      <Button key={`blk-edit-${i}`} plain label="✎" onPress={() => void openBlock($, i)} />
-                      <Button key={`blk-add-${i}`} plain label="＋" onPress={() => void addBlock($, i)} />
-                      <Button key={`blk-up-${i}`} plain label="↑" onPress={() => void moveBlock($, i, -1)} />
-                      <Button key={`blk-down-${i}`} plain label="↓" onPress={() => void moveBlock($, i, 1)} />
-                      <Button key={`blk-del-${i}`} plain label="✕" onPress={() => void removeBlock($, i)} />
-                    </Box>
-                  </Box>
-                ),
-              )}
-              {editing.error ? <Text color="error">No se pudo guardar: {editing.error}</Text> : null}
-              {editing.phase === 'saving' ? (
-                <Text dimColor>Guardando en Jira…</Text>
-              ) : (
-                <Box flexDirection="row" columnGap={2}>
-                  <Button key={`save-${editing.field}`} variant="primary" label="✓ Guardar" onPress={() => void saveText($)} />
-                  <Button key={`cancel-${editing.field}`} label="✕ Cancelar" onPress={() => void cancelEdit($)} />
-                </Box>
-              )}
-            </Box>
-          ) : md ? (
-            <Markdown text={md} />
-          ) : (
-            <Text dimColor italic>
-              {empty}
-            </Text>
-          )}
+    // A card per field: coloured border + bold header.
+    const section = (icon: string, label: string, md: string, empty: string, accent: string) => (
+      <Box flexDirection="column" gap={1} paddingX={1} paddingY={1} borderStyle="round" borderColor={accent}>
+        <Box flexDirection="row" columnGap={1} alignItems="center">
+          <Text color={accent} weight="bold">
+            {icon}
+          </Text>
+          <Text color={accent} weight="bold" size="body">
+            {label.toUpperCase()}
+          </Text>
         </Box>
-      )
-    }
+        {md ? (
+          <Markdown text={md} />
+        ) : (
+          <Text dimColor italic>
+            {empty}
+          </Text>
+        )}
+      </Box>
+    )
 
     return (
       <Box flexDirection="column" gap={1} padding={1}>
         {/* Header: type chip + key, then the title */}
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" columnGap={1} alignItems="center">
-            <Text backgroundColor={typeColor} color="inverseText" weight="bold" size="footnote">
+            <Text backgroundColor={typeColorOf(it.type, it.isBug)} color="inverseText" weight="bold" size="footnote">
               {` ${it.type.toUpperCase()} `}
             </Text>
             <Text dimColor weight="semibold" mono>
@@ -858,24 +609,20 @@ export const register: Register = (on, options) => {
           </Text>
         </Box>
 
-        {/* Meta block */}
         <Box flexDirection="column" gap={0} borderStyle="round" borderDimColor paddingX={1}>
           {meta(
-            'status',
             'Estado',
             <Text weight="semibold" color={statusColor}>
               ● {it.status}
             </Text>,
           )}
           {meta(
-            'assignee',
             'Asignado',
             <Text weight="semibold" color={it.assignee ? undefined : 'warning'}>
               {it.assignee || 'Sin asignar'}
             </Text>,
           )}
           {meta(
-            'priority',
             'Prioridad',
             <Box flexDirection="row" columnGap={1}>
               <Text color={prio.color} weight="bold">
@@ -885,15 +632,15 @@ export const register: Register = (on, options) => {
             </Box>,
           )}
         </Box>
-        {ed.field === 'none' && ed.error ? <Text color="error">{ed.error}</Text> : null}
 
         <Link href={it.url} label="Abrir en Jira ↗" />
 
         {it.hasAcceptance || it.acceptance
-          ? section('acceptance', '✓', 'Criterios de aceptación', it.acceptance, 'Sin criterios de aceptación.', 'success')
+          ? section('✓', 'Criterios de aceptación', it.acceptance, 'Sin criterios de aceptación.', 'success')
           : null}
-        {section('description', '≡', 'Descripción', it.description, 'Sin descripción.', 'suggestion')}
-        {it.extra.map(x => section(undefined, '▸', x.label, x.md, '', 'warning'))}
+        {section('≡', 'Descripción', it.description, 'Sin descripción.', 'suggestion')}
+        {it.extra.map(x => section('▸', x.label, x.md, '', 'warning'))}
+        {footer}
       </Box>
     )
   })

@@ -1,35 +1,9 @@
 {
   "name": "jira-viewer",
-  "version": "0.6.0",
-  "description": "Jira side pane for Claude Code: preview, edit and search issues of any Jira Cloud site without leaving the chat",
+  "version": "0.7.0",
+  "description": "Jira side pane for Claude Code: preview and search issues without leaving the chat. Reads Jira through the jira mod; read-only for now",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",
   "types": "./types/index.d.ts",
-  "userConfig": {
-    "base_url": {
-      "type": "string",
-      "title": "Jira URL",
-      "description": "Your Jira Cloud site, e.g. https://your-site.atlassian.net",
-      "required": false
-    },
-    "email": {
-      "type": "string",
-      "title": "Jira email",
-      "description": "The email of the Jira account the API token belongs to",
-      "required": false
-    },
-    "api_token": {
-      "type": "string",
-      "title": "Jira API token",
-      "description": "Create one at https://id.atlassian.com/manage-profile/security/api-tokens",
-      "sensitive": true,
-      "required": false
-    },
-    "acceptance_field": {
-      "type": "string",
-      "title": "Acceptance criteria field (optional)",
-      "description": "Field id such as customfield_10050. Leave empty to find it by name",
-      "default": ""
-    }
-  }
+  "dependencies": ["jira"]
 }
