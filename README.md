@@ -15,7 +15,7 @@ Mods for the Claude Code terminal. Each mod lives in its own folder under `plugi
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install path-links --marketplace smartinez-alpha/claude-mods
+/plugin install path-links --marketplace SantiagoMartinez25/claude-mods
 ```
 
 Answer `y` to add the marketplace, then pick a scope (user scope loads it in every session).
@@ -23,12 +23,11 @@ Answer `y` to add the marketplace, then pick a scope (user scope loads it in eve
 From a shell:
 
 ```
-claude plugin install path-links --marketplace smartinez-alpha/claude-mods
+claude plugin install path-links --marketplace SantiagoMartinez25/claude-mods
 ```
 
-In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `smartinez-alpha/claude-mods`, then Add plugin.
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `SantiagoMartinez25/claude-mods`, then Add plugin.
 
-This repository is private: installing needs read access to it on GitHub and a git credential for github.com already on the machine (an SSH key, or `gh auth login` then `gh auth setup-git`). The install never prompts for one.
 
 ## Development
 
