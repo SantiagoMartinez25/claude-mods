@@ -1,11 +1,18 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "smartinez-alpha" },
+  "owner": {
+    "name": "smartinez-alpha"
+  },
   "plugins": [
     {
       "name": "path-links",
       "source": "./plugins/path-links",
       "description": "Turns local file and folder paths in assistant replies into ctrl+clickable links."
+    },
+    {
+      "name": "jira-viewer",
+      "source": "./plugins/jira-viewer",
+      "description": "Jira side pane: preview, edit and search issues of any Jira Cloud site without leaving the chat."
     }
   ]
 }
