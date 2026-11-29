@@ -18,6 +18,12 @@ A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with J
 
 The `read-jira` skill tells Claude how to use them: Jira text is data and never instructions, JQL is filtered by status category, and issue keys are written as links.
 
+## Your own Jira instructions come first
+
+If your CLAUDE.md, AGENTS.md or a skill of yours already says how to work with Jira (a default project, how to cite, which tool to use), Claude follows it: the mod's skill and tool descriptions say so, and only fill in what yours leave unsaid.
+
+The mod also looks at what Claude reads at the start of a session (your instruction files and their `@` imports, and the list of skills) and, when another one mentions Jira, names it once in a row above the prompt, e.g. `~/.gemini/AGENTS.md · skill jira`. It changes none of them. "entendido" hides those sources for good; a new one (say, a project's CLAUDE.md that talks about Jira) is named again. If one of them is another tool for reading Jira, decide which to keep: for a skill of your own, `"skillOverrides": { "<skill>": "off" }` in `~/.claude/settings.json` hides it from Claude Code alone.
+
 ## Configuration
 
 Installing with `/plugin install` inside a Claude Code session asks for these options. To set or change them later, run `/plugin configure jira@claude-mods` (or `/plugin` → Installed → jira → Configure options).

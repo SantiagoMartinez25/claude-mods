@@ -236,3 +236,72 @@ test('no row once dismissed in an earlier session', { options: OPTIONS }, async 
   expect(await band.find({ type: 'Text', text: /jira-viewer@claude-mods/ })).toBeUndefined()
   await band.unmount()
 })
+
+// The row that names other Jira instructions the agent reads.
+const FILES = [
+  // Windows hands paths with backslashes.
+  { path: String.raw`C:\Users\Ada\.gemini\AGENTS.md`, kind: 'user', content: 'Convierte cada clave de Jira en un enlace.' },
+  { path: String.raw`C:\Users\Ada\.claude\CLAUDE.md`, kind: 'user', content: '@~/.gemini/AGENTS.md' },
+]
+const LISTING = [
+  '- agenda-equipo: Identifica a las personas del equipo.',
+  '- jira: Consulta el Jira Cloud en modo solo lectura.',
+  '- confluence: Lee Confluence; cita páginas.',
+  '- tickets-local (tickets): Abre tickets de Jira en el navegador.',
+  '- jira:read-jira: Read Jira Cloud with the jira mod.',
+].join('\n')
+
+function guidanceWorld(on: any, seen: string[] = []) {
+  const store: Record<string, unknown> = { 'guidance-seen': seen }
+  on('store.get', (_: unknown, e: any) => ({ value: store[e.key] }))
+  on('store.set', (_: unknown, e: any) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('prompt.context', (_: unknown, e: any) => ({ blocks: e.blocks }))
+  on('prompt.attachment', (_: unknown, e: any) => ({ text: e.text }))
+  return store
+}
+
+const readContext = ($: any, files: unknown[]) =>
+  $.prompt.context({ blocks: [{ name: 'claudeMd', text: 'instrucciones' }], instructionFiles: files })
+const readSkills = ($: any, text: string) =>
+  $.prompt.attachment({ type: 'skill_listing', text, origin: { kind: 'engine' } })
+
+test('other Jira instructions are named once, without changing what the agent reads', { options: OPTIONS }, async ($, on) => {
+  const store = guidanceWorld(on)
+  const ctx = await readContext($, FILES)
+  const att = await readSkills($, LISTING)
+  expect(ctx.blocks).toEqual([{ name: 'claudeMd', text: 'instrucciones' }])
+  expect(att.text).toBe(LISTING)
+
+  const band = await $.ui.mount(BAND)
+  const row = (await band.find({ type: 'Text', text: /otras instrucciones/ }))?.text
+  expect(row).toBe('El agente también lee otras instrucciones sobre Jira: ~/.gemini/AGENTS.md · skill jira · skill tickets-local.')
+  await band.press({ key: 'guidance-ack' })
+  expect(await band.find({ type: 'Text', text: /otras instrucciones/ })).toBeUndefined()
+  expect(store['guidance-seen']).toEqual(['file:~/.gemini/agents.md', 'skill:jira', 'skill:tickets-local'])
+  await band.unmount()
+})
+
+test('a later session names only a source not acknowledged before', { options: OPTIONS }, async ($, on) => {
+  guidanceWorld(on, ['file:~/.gemini/agents.md', 'skill:jira', 'skill:tickets-local'])
+  const project = { path: String.raw`C:\Users\Ada\prod\CLAUDE.md`, kind: 'project', content: 'Jira: usá siempre el proyecto PROD.' }
+  await readContext($, [...FILES, project])
+  await readSkills($, LISTING)
+
+  const band = await $.ui.mount(BAND)
+  expect((await band.find({ type: 'Text', text: /otras instrucciones/ }))?.text).toBe(
+    'El agente también lee otras instrucciones sobre Jira: ~/prod/CLAUDE.md.',
+  )
+  await band.unmount()
+})
+
+test('nothing is named when no other instruction mentions Jira', { options: OPTIONS }, async ($, on) => {
+  guidanceWorld(on)
+  await readContext($, [{ path: String.raw`C:\Users\Ada\.claude\CLAUDE.md`, kind: 'user', content: 'Respondé en español.' }])
+  await readSkills($, '- agenda-equipo: Identifica personas.\n- jira:read-jira: Read Jira Cloud.')
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /otras instrucciones/ })).toBeUndefined()
+  await band.unmount()
+})

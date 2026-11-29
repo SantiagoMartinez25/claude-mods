@@ -82,6 +82,7 @@ declare module 'claude-code' {
   }
   interface PluginState {
     // offer: the row above the prompt that suggests installing jira-viewer is shown.
-    jira: { offer: Shaped<boolean> }
+    // guidance: other Jira instructions the agent reads (files, skills), not yet acknowledged.
+    jira: { offer: Shaped<boolean>; guidance: Shaped<string[]> }
   }
 }
