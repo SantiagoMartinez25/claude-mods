@@ -1,0 +1,35 @@
+{
+  "name": "github",
+  "version": "0.1.0",
+  "description": "Read-only GitHub code tools for Claude: search code, list a folder, read a file and see a repo, only in the repos you allow, with secret files blocked and every answer cited as repo@commit:path.",
+  "author": { "name": "Santiago Javier Martinez" },
+  "license": "MIT",
+  "network": { "hosts": ["api.github.com"] },
+  "userConfig": {
+    "repos": {
+      "type": "string",
+      "title": "Allowed repositories",
+      "description": "The only repositories Claude may read, as owner/name separated by commas, e.g. my-org/backend, my-org/frontend",
+      "required": false
+    },
+    "gh_user": {
+      "type": "string",
+      "title": "GitHub CLI account",
+      "description": "The gh account whose token the mod uses (gh auth token --user <this>). Leave empty only if you set a token below",
+      "required": false
+    },
+    "token": {
+      "type": "string",
+      "title": "GitHub token (optional)",
+      "description": "Instead of gh: a fine-grained token with read-only Contents and Metadata on the allowed repositories",
+      "sensitive": true,
+      "required": false
+    },
+    "extra_blocked": {
+      "type": "string",
+      "title": "More files to block (optional)",
+      "description": "Extra path patterns Claude may never read, separated by commas; * and ? are wildcards, e.g. config/prod/*, *.sql",
+      "default": ""
+    }
+  }
+}

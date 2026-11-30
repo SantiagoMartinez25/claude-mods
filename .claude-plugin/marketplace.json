@@ -18,6 +18,11 @@
       "name": "jira-viewer",
       "source": "./plugins/jira-viewer",
       "description": "Jira side pane: preview and search issues without leaving the chat. Needs the jira mod; read-only for now."
+    },
+    {
+      "name": "github",
+      "source": "./plugins/github",
+      "description": "Read-only GitHub code tools for Claude (repo, code search, list, read) over an allowlist of repositories, with secret files blocked and commit citations."
     }
   ]
 }
