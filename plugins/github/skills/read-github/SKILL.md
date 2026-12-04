@@ -31,4 +31,4 @@ The github mod gives you four read-only tools over the repositories the user all
 
 ## When a tool fails
 
-The error says what to do. A rejected credential: tell the user to run `gh auth login` (or `gh auth refresh`), or to set a token with `/plugin configure github@claude-mods`. A rate limit: wait the time it says; don't retry in a loop.
+A failed call answers JSON with a `code`, `retryable` and a `hint`: follow the hint. Don't retry when `retryable` is false. A rejected credential (`UNAUTHENTICATED`): tell the user to run `gh auth login` (or `gh auth refresh`), or to set a token with `/plugin configure github@claude-mods`. A rate limit (`RATE_LIMITED`): wait `retry_after_ms`; don't retry in a loop.

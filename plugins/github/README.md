@@ -6,10 +6,12 @@ The limits live in the mod's code, not in a prompt Claude could ignore:
 
 - **Allowlist.** Claude reads only the repositories you list in the `repos` option. Any other repository is refused before a request is sent.
 - **Read-only.** The mod only sends GET requests, so it cannot change GitHub whatever your credential allows.
-- **Secrets stay out.** Files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `secrets*`, `.npmrc`, `appsettings.*.json`, ...) are never read and are hidden from search results. In what is read, secret-looking values (private keys, known token formats, JWTs, `password = "..."` assignments) are replaced with `[REDACTED]`. You can block more paths with `extra_blocked`.
-- **Small answers.** Up to 400 lines per read, 200 entries per listing and 20 search results, each saying when it was cut. Binary files and files over 1 MB are refused.
+- **Secrets stay out.** Files that usually hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `secrets*`, `.npmrc`, `appsettings.*.json`, ...) are never read and are hidden from search results, and so is everything inside a folder with such a name (`secrets/`, `credentials/`). In what is read, secret-looking values (private keys, known token formats, JWTs, `Bearer`/`Basic` values, `password = "..."` assignments) are replaced with `[REDACTED]`. You can block more paths with `extra_blocked`.
+- **Small answers.** Up to 400 lines per read, 200 entries per listing and 20 search results, each saying when it was cut. Binary files and files over 1 MB are refused. Each tool call makes at most 3 requests to GitHub.
 - **Citations.** Every answer pins the commit it read: `owner/repo@commit:path#Lx-Ly`, so a citation stays valid when the branch moves on.
-- **The credential never reaches the model.** The mod adds it to its requests to GitHub and returns only repository content.
+- **The credential never reaches the model.** The mod adds it to its requests to GitHub and returns only repository content; as a second layer, the token's value is scrubbed from every answer.
+- **Errors the model can act on.** A failed call answers JSON: `code` (such as `REPO_NOT_ALLOWED`, `BLOCKED_SECRET_FILE`, `RATE_LIMITED`, `UNAUTHENTICATED`), `message`, `retryable`, `retry_after_ms` when GitHub says how long to wait, and a `hint`. Unknown parameters are refused.
+- **Audit log.** Every tool call adds one JSON line to `~/.claude/logs/github-mod.jsonl`: time, tool, repo, path or query, whether it worked, the error code, the number of requests, the answer's size and how long it took. Never the content read, never the token. Past 2 MB the file moves to `github-mod.jsonl.1` and starts over.
 
 ## Tools
 

@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only GitHub code tools for Claude: search code, list a folder, read a file and see a repo, only in the repos you allow, with secret files blocked and every answer cited as repo@commit:path.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",

@@ -14,6 +14,9 @@ const FILES: Record<string, string> = {
     "<?php\nreturn [\n  'password' => 'hunter2secret',\n  'host' => env('DB_HOST'),\n];\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----\n",
   'docker-compose.yml': 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: s3cr3tvalue\n      POSTGRES_USER: ${DB_USER}\n',
   'big.php': BIG,
+  'notes.md': `leaked ${TOKEN} here
+curl -H "Authorization: Bearer abcdefghijklmnop123" x
+`,
   'public/data.txt': 'abc\u0000def',
 }
 const TREE = [
@@ -25,6 +28,7 @@ const TREE = [
   { path: 'config/database.php', type: 'blob', size: 100 },
   { path: 'docker-compose.yml', type: 'blob', size: 100 },
   { path: 'big.php', type: 'blob', size: 9000 },
+  { path: 'notes.md', type: 'blob', size: 100 },
   { path: 'public', type: 'tree' },
   { path: 'public/data.txt', type: 'blob', size: 7 },
   { path: 'huge.json', type: 'blob', size: 5_000_000 },
@@ -33,10 +37,22 @@ const TREE = [
 ]
 
 type Req = { url: string; method: string; headers: Record<string, string> }
-type World = { reqs: Req[]; runs: string[][] }
+type World = { reqs: Req[]; runs: string[][]; audit: string[]; auditPath?: string }
 
 function githubStub(on: any, opts: { gh?: 'ok' | 'fail' | 'missing'; search?: 'ok' | 'limited'; auth?: 'ok' | 'expired' } = {}): World {
-  const world: World = { reqs: [], runs: [] }
+  const world: World = { reqs: [], runs: [], audit: [] }
+  // The audit log, kept in memory instead of ~/.claude/logs.
+  const disk: Record<string, string> = {}
+  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\tester' : undefined }))
+  on('fs.read', (_: unknown, e: any) => {
+    return { value: disk[e.path] ?? '' }
+  })
+  on('fs.write', (_: unknown, e: any) => {
+    disk[e.path] = e.text
+    world.audit = e.text.trim().split('\n')
+    world.auditPath = e.path
+    return { value: undefined }
+  })
   on('process.run', (_: unknown, e: any) => {
     world.runs.push([...e.argv])
     if (opts.gh === 'missing') throw new Error('spawn gh ENOENT')
@@ -54,7 +70,7 @@ function githubStub(on: any, opts: { gh?: 'ok' | 'fail' | 'missing'; search?: 'o
     for (const repo of [A, B]) {
       if (p === `/repos/${repo}`)
         return reply(200, { default_branch: 'main', description: 'Demo', language: 'PHP', size: 1, pushed_at: '2026-11-29T00:00:00Z', archived: false, private: true })
-      if (p === `/repos/${repo}/commits/main`) return reply(200, `${SHA}\n`)
+      if (p === `/repos/${repo}/commits/main` || p === `/repos/${repo}/commits/HEAD`) return reply(200, `${SHA}\n`)
       if (p === `/repos/${repo}/git/trees/${SHA}`) return reply(200, { tree: TREE, truncated: false })
       if (p.startsWith(`/repos/${repo}/contents/`)) {
         const f = p.slice(`/repos/${repo}/contents/`.length)
@@ -81,7 +97,8 @@ function githubStub(on: any, opts: { gh?: 'ok' | 'fail' | 'missing'; search?: 'o
 
 const call = async ($: any, tool: string, input: Record<string, unknown>): Promise<string> => {
   const r = await $.tool.call({ tool: `mcp__github__${tool}`, ...input })
-  return String(r.result ?? r.deny)
+  // An error reaches the model as `text`, flagged isError.
+  return String(r.isError ? r.text : (r.result ?? r.deny))
 }
 
 const onlyGet = (w: World) => w.reqs.every(r => r.method === 'GET')
@@ -151,7 +168,7 @@ test('search covers the allowed repos only, hides secret files and redacts fragm
   expect(out).not.toContain('evil/other')
   expect(out).toContain('1 match(es) hidden')
   expect(out).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz012345')
-  expect(out).toContain('main')
+  expect(out).toContain('Searched the default branch')
   expect(onlyGet(w)).toBe(true)
 })
 
@@ -223,4 +240,67 @@ test('an unconfigured mod says what is missing and calls nobody', async ($, on) 
 test('extra blocked patterns from the configuration apply', { options: { ...OPTIONS, extra_blocked: 'config/*' } }, async ($, on) => {
   githubStub(on)
   expect(await call($, 'read', { repo: A, path: 'config/database.php' })).toContain('is blocked')
+})
+
+// --- v0.2 ---------------------------------------------------------------------
+
+test('a folder named like a secret blocks everything inside it', { options: OPTIONS }, async ($, on) => {
+  const w = githubStub(on)
+  expect(await call($, 'read', { repo: A, path: 'secrets/db.php' })).toContain('BLOCKED_SECRET_FILE')
+  expect(await call($, 'read', { repo: A, path: 'config/credentials/prod.php' })).toContain('BLOCKED_SECRET_FILE')
+  expect(await call($, 'read', { repo: A, path: '.env.d/app.conf' })).toContain('BLOCKED_SECRET_FILE')
+  expect(w.reqs.length).toBe(0)
+})
+
+test('errors are JSON with a code, whether to retry and what to do', { options: OPTIONS }, async ($, on) => {
+  githubStub(on, { search: 'limited' })
+  const got = JSON.parse(await call($, 'search', { query: 'x', repo: A }))
+  expect(got.ok).toBe(false)
+  expect(got.error.code).toBe('RATE_LIMITED')
+  expect(got.error.retryable).toBe(true)
+  expect(got.error.retry_after_ms).toBe(40000)
+  expect(got.error.hint).toContain('after the wait')
+  const blocked = JSON.parse(await call($, 'read', { repo: A, path: '.env' }))
+  expect(blocked.error).toEqual(expect.objectContaining({ code: 'BLOCKED_SECRET_FILE', retryable: false }))
+})
+
+test('unknown parameters are refused', { options: OPTIONS }, async ($, on) => {
+  const w = githubStub(on)
+  const out = await call($, 'read', { repo: A, path: 'big.php', method: 'DELETE' })
+  expect(out).toContain('INVALID_PARAM')
+  expect(out).toContain('Unknown parameter(s): method')
+  expect(w.reqs.length).toBe(0)
+})
+
+test('each tool call makes 3 requests at most, read and list included', { options: OPTIONS }, async ($, on) => {
+  const w = githubStub(on)
+  await call($, 'read', { repo: A, path: 'big.php' })
+  expect(w.reqs.length).toBeLessThanOrEqual(3)
+  expect(w.reqs[0]!.url).toContain('/commits/HEAD')
+  const before = w.reqs.length
+  await call($, 'search', { query: 'OrderService' })
+  expect(w.reqs.length - before).toBe(1)
+  expect(w.reqs.every(r => r.headers['User-Agent'] === 'claude-mods-github/0.2')).toBe(true)
+})
+
+test('the token and Authorization values are scrubbed from answers', { options: OPTIONS }, async ($, on) => {
+  githubStub(on)
+  const out = await call($, 'read', { repo: A, path: 'notes.md' })
+  expect(out).not.toContain(TOKEN)
+  expect(out).not.toContain('abcdefghijklmnop123')
+  expect(out).toContain('Bearer [REDACTED]')
+})
+
+test('every tool call is written to the audit log, without content or token', { options: OPTIONS }, async ($, on) => {
+  const w = githubStub(on)
+  await call($, 'read', { repo: A, path: 'config/database.php' })
+  await call($, 'read', { repo: A, path: '.env' })
+  expect(w.auditPath?.split('\\').join('/')).toBe('C:/Users/tester/.claude/logs/github-mod.jsonl')
+  expect(w.audit.length).toBe(2)
+  const [ok, refused] = w.audit.map(l => JSON.parse(l))
+  expect(ok).toEqual(expect.objectContaining({ tool: 'read', repo: A, path: 'config/database.php', ok: true, code: null, requests: 3 }))
+  expect(refused).toEqual(expect.objectContaining({ tool: 'read', path: '.env', ok: false, code: 'BLOCKED_SECRET_FILE', requests: 0 }))
+  const all = w.audit.join('\n')
+  expect(all).not.toContain('hunter2secret')
+  expect(all).not.toContain(TOKEN)
 })
