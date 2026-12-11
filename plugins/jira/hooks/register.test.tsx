@@ -57,6 +57,15 @@ function jiraStub(on: any, routeKind: Route) {
     if (path === '/rest/api/3/issue/PROJ-7/comment')
       return reply(200, { total: 1, comments: [{ author: { displayName: 'Ana' }, created: '2026-11-21T00:00', body: doc(p(t('Revisado'))) }] })
     if (path === '/rest/api/3/issue/PROJ-404') return reply(404, { errorMessages: ['Issue does not exist'] })
+    // Like real Jira for a person whose language is Spanish: the project shows
+    // translated type names, its statuses the original ones, and JQL with a
+    // translated name finds nothing, without an error.
+    if (path === '/rest/api/3/project/PROJ')
+      return reply(200, { key: 'PROJ', issueTypes: [{ id: '10006', name: 'Historia' }, { id: '10012', name: 'Error' }, { id: '10533', name: 'Diseño' }] })
+    if (path === '/rest/api/3/project/PROJ/statuses')
+      return reply(200, [{ id: '10006', name: 'Story', statuses: [] }, { id: '10012', name: 'Bug', statuses: [] }, { id: '10533', name: 'Diseño', statuses: [] }])
+    if (path === '/rest/api/3/search/jql' && /\btype\s*(=|in)\s*\(?\s*"?(Historia|Error)\b/i.test(new URL(url).searchParams.get('jql') ?? ''))
+      return reply(200, { issues: [] })
     if (path === '/rest/api/3/search/jql')
       return reply(200, {
         issues: [
@@ -107,6 +116,47 @@ test('a scoped token is found through the gateway', { options: OPTIONS }, async 
   expect(reqs.some(r => r.url.startsWith(`${GW}/rest/api/3/search/jql?jql=project%20%3D%20PROJ`))).toBe(true)
   // The tenant lookup carries no credential.
   expect(reqs.find(r => r.url.endsWith('/_edge/tenant_info'))?.headers['Authorization']).toBeUndefined()
+})
+
+const searched = (reqs: Req[]) =>
+  reqs.filter(r => r.url.includes('/rest/api/3/search/jql')).map(r => new URL(r.url).searchParams.get('jql'))
+
+test('a translated issue type name is searched by its id', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'scoped')
+  const out = await call($, 'search', { jql: 'project = PROJ AND type = Historia ORDER BY updated DESC' })
+  expect(out).toContain('2 issues for: project = PROJ AND type = 10006 ORDER BY updated DESC')
+  expect(out).toContain('Issue types resolved to ids: Historia → 10006')
+  expect(searched(reqs)).toEqual(['project = PROJ AND type = 10006 ORDER BY updated DESC'])
+})
+
+test('lists, quotes, case, accents, original names and negatives all resolve', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'classic')
+  await call($, 'search', { jql: 'project = PROJ AND issuetype in (historia, "Error", diseno) AND type != Bug ORDER BY key' })
+  expect(searched(reqs)).toEqual(['project = PROJ AND issuetype in (10006, 10012, 10533) AND type != 10012 ORDER BY key'])
+})
+
+test('an unknown issue type fails with the valid ones instead of finding nothing', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'classic')
+  const out = await call($, 'search', { jql: 'project = PROJ AND type = Epopeya' })
+  expect(out).toContain('"Epopeya" no es un tipo de issue de PROJ')
+  expect(out).toContain('Historia (JQL: Story) = 10006')
+  expect(searched(reqs)).toEqual([])
+})
+
+test('ids, functions and quoted text are left alone, and the types are read once per load', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'classic')
+  await call($, 'search', { jql: 'project = PROJ AND issuetype = 10006 AND type in standardIssueTypes() AND summary ~ "type = Historia"' })
+  expect(reqs.some(r => r.url.includes('/rest/api/3/project/PROJ'))).toBe(false)
+  await call($, 'search', { jql: 'project = PROJ AND type = Historia' })
+  await call($, 'search', { jql: 'project = PROJ AND type = Error' })
+  expect(reqs.filter(r => r.url.endsWith('/rest/api/3/project/PROJ')).length).toBe(1)
+})
+
+test('without a project nothing is resolved, and an empty result says to check the names', { options: OPTIONS }, async ($, on) => {
+  jiraStub(on, 'classic')
+  const out = await call($, 'search', { jql: 'type = Historia' })
+  expect(out).toContain('No issues match: type = Historia')
+  expect(out).toContain('Before concluding there are none, check every literal in the JQL')
 })
 
 test('a board shows its issues by column for the active sprint', { options: OPTIONS }, async ($, on) => {

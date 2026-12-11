@@ -426,6 +426,137 @@ async function search(fetch: Fetch, jql: string, limit: number): Promise<{ cards
   return { cards: raw.map(card), raw, more: Boolean(res.nextPageToken) }
 }
 
+// --- Issue type names in JQL ---------------------------------------------------
+// Jira shows issue type names in each person's language ("Historia", "Error"),
+// but JQL only knows the original name ("Story", "Bug") or the id, and a
+// translated name is not an error: the search just finds nothing. So the type
+// names in JQL the model writes are swapped for their ids, using the projects
+// the JQL names, and a name no project has fails with the valid ones.
+
+type IssueType = { id: string; name: string; jqlName: string }
+type Resolved = { jql: string; resolved: { from: string; to: string }[] }
+
+const TYPE_CLAUSE_RE = /\b(issuetype|type)\s*(not\s+in|in|!=|=)\s*(\(([^)]*)\)|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s()"',]+))/gi
+const PROJECT_CLAUSE_RE = /\bproject\s*(=|in)\s*(\(([^)]*)\)|"?([A-Za-z][A-Za-z0-9_]*)"?)/gi
+const JQL_KEYWORDS = new Set(['empty', 'null'])
+const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+// Per project, found once per load (a reload re-reads the options).
+let typeCache = new Map<string, Promise<IssueType[]>>()
+
+function insideQuotes(text: string, index: number): boolean {
+  let quote: string | null = null
+  for (let i = 0; i < index; i++) {
+    const c = text[i]
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (c === quote) quote = null
+    } else if (c === '"' || c === "'") quote = c
+  }
+  return quote !== null
+}
+
+function splitList(body: string): string[] {
+  const out: string[] = []
+  const re = /\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,]+?))\s*(?:,|$)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(body)) && m[0] !== '') out.push((m[1] ?? m[2] ?? m[3] ?? '').trim())
+  return out.filter(Boolean)
+}
+
+function projectsIn(jql: string): string[] {
+  const keys = new Set<string>()
+  for (const m of jql.matchAll(PROJECT_CLAUSE_RE)) {
+    if (insideQuotes(jql, m.index ?? 0)) continue
+    for (const k of (m[3] ?? m[4] ?? '').split(',')) {
+      const key = k.trim().replace(/^"|"$/g, '').toUpperCase()
+      if (PROJECT_RE.test(key)) keys.add(key)
+    }
+  }
+  return [...keys]
+}
+
+function issueTypesOf(fetch: Fetch, project: string): Promise<IssueType[]> {
+  let found = typeCache.get(project)
+  if (!found) {
+    found = (async () => {
+      const proj = await api(fetch, `/rest/api/3/project/${project}`)
+      const byId = new Map<string, IssueType>()
+      for (const t of (proj.issueTypes ?? []) as any[]) byId.set(String(t.id), { id: String(t.id), name: String(t.name ?? ''), jqlName: '' })
+      // This endpoint names each issue type as JQL knows it.
+      const statuses = await api(fetch, `/rest/api/3/project/${project}/statuses`)
+      for (const t of (Array.isArray(statuses) ? statuses : []) as any[]) {
+        if (t?.id == null) continue
+        const it = byId.get(String(t.id)) ?? { id: String(t.id), name: String(t.name ?? ''), jqlName: '' }
+        it.jqlName = String(t.name ?? '')
+        byId.set(it.id, it)
+      }
+      return [...byId.values()]
+    })().catch(err => {
+      typeCache.delete(project) // asked again next time, after a fix
+      throw err
+    })
+    typeCache.set(project, found)
+  }
+  return found
+}
+
+const describeType = (t: IssueType) => `${t.name}${t.jqlName && t.jqlName !== t.name ? ` (JQL: ${t.jqlName})` : ''} = ${t.id}`
+
+async function resolveIssueTypes(fetch: Fetch, jql: string): Promise<Resolved> {
+  const clauses: { start: number; end: number; field: string; op: string; values: string[] }[] = []
+  for (const m of jql.matchAll(TYPE_CLAUSE_RE)) {
+    const start = m.index ?? 0
+    if (insideQuotes(jql, start)) continue
+    if (m[7] !== undefined && jql[start + m[0].length] === '(') continue // a JQL function, e.g. standardIssueTypes()
+    const values = m[4] !== undefined ? splitList(m[4]) : [m[5] ?? m[6] ?? m[7] ?? '']
+    clauses.push({ start, end: start + m[0].length, field: m[1]!, op: m[2]!.replace(/\s+/g, ' ').toLowerCase(), values })
+  }
+  const isLiteral = (v: string) => /^\d+$/.test(v) || JQL_KEYWORDS.has(norm(v))
+  const projects = projectsIn(jql)
+  // Without a project the names cannot be checked; a zero result then carries a hint instead.
+  if (!projects.length || !clauses.some(c => c.values.some(v => !isLiteral(v)))) return { jql, resolved: [] }
+
+  const catalog = (await Promise.all(projects.map(p => issueTypesOf(fetch, p)))).flat()
+  const resolved: Resolved['resolved'] = []
+  let out = jql
+  for (const c of [...clauses].reverse()) {
+    const ids: string[] = []
+    const clauseResolved: Resolved['resolved'] = []
+    for (const v of c.values) {
+      const n = norm(v)
+      const found = isLiteral(v) ? [v] : [...new Set(catalog.filter(t => norm(t.name) === n || norm(t.jqlName) === n).map(t => t.id))]
+      if (!found.length) {
+        const valid = [...new Map(catalog.map(t => [t.id, t])).values()].map(describeType).join('; ')
+        throw new JiraError(`"${v}" no es un tipo de issue de ${projects.join(', ')}. Tipos válidos (nombre = id): ${valid}`)
+      }
+      if (!(found.length === 1 && found[0] === v)) clauseResolved.push({ from: v, to: found.join(', ') })
+      ids.push(...found)
+    }
+    resolved.unshift(...clauseResolved)
+    const unique = [...new Set(ids)]
+    const negative = c.op === '!=' || c.op === 'not in'
+    const clause =
+      unique.length === 1 && (c.op === '=' || c.op === '!=')
+        ? `${c.field} ${c.op} ${unique[0]}`
+        : `${c.field} ${negative ? 'not in' : 'in'} (${unique.join(', ')})`
+    out = out.slice(0, c.start) + clause + out.slice(c.end)
+  }
+  return { jql: out, resolved }
+}
+
+// A zero count is a result to question: a wrong literal in JQL returns 0 without any error.
+const ZERO_HINT =
+  'Before concluding there are none, check every literal in the JQL: JQL only knows original names or ids, never the translated names Jira displays (issue types are resolved automatically when the JQL names its project; filter statuses by statusCategory).'
+
+async function searchUserJql(fetch: Fetch, jql: string, limit: number) {
+  if (!jql.trim()) throw new JiraError('Falta la consulta JQL.')
+  const r = await resolveIssueTypes(fetch, jql)
+  return { ...(await search(fetch, r.jql, limit)), jql: r.jql, resolved: r.resolved }
+}
+
 async function getBoards(fetch: Fetch, project: string): Promise<JiraBoard[]> {
   if (!PROJECT_RE.test(project)) throw new JiraError(`"${project}" no es una clave de proyecto (ej.: PROJ).`)
   const res = await api(fetch, '/rest/agile/1.0/board', { projectKeyOrId: project.toUpperCase(), maxResults: 50 })
@@ -479,7 +610,7 @@ function makeJira(fetch: Fetch): Jira {
   return {
     access: () => access(fetch),
     issue: input => wrap(() => getIssue(fetch, String(input?.key ?? ''), clamp(input?.comments, 0, 50, 0))),
-    search: input => wrap(async () => (await search(fetch, String(input?.jql ?? ''), clamp(input?.limit, 1, 100, 15))).cards),
+    search: input => wrap(async () => (await searchUserJql(fetch, String(input?.jql ?? ''), clamp(input?.limit, 1, 100, 15))).cards),
     recent: input =>
       wrap(async () => (await search(fetch, 'creator = currentUser() ORDER BY created DESC', clamp(input?.limit, 1, 50, 5))).cards),
     boards: input => wrap(() => getBoards(fetch, String(input?.project ?? ''))),
@@ -541,7 +672,7 @@ const TOOLS = [
   {
     name: 'search',
     description:
-      'Search Jira issues with JQL (read-only); returns up to `limit` issues as one line each. Scope queries with project = KEY. Filter status by category (statusCategory = "To Do" | "In Progress" | Done, or != Done), not by status name. Use currentUser() for the user. Always add an ORDER BY. If the user\'s own instructions say how to query Jira (a default project, filters), follow them.',
+      'Search Jira issues with JQL (read-only); returns up to `limit` issues as one line each. Scope queries with project = KEY. Filter status by category (statusCategory = "To Do" | "In Progress" | Done, or != Done), not by status name. Issue types may be named as Jira shows them (even translated, e.g. "Historia"): with project = KEY in the JQL they are resolved to ids, and an unknown one is reported. Question an implausible 0 before concluding there is nothing. Use currentUser() for the user. Always add an ORDER BY. If the user\'s own instructions say how to query Jira (a default project, filters), follow them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -582,12 +713,12 @@ async function runTool(fetch: Fetch, name: string, input: Record<string, unknown
     return r.error !== undefined ? fail(r) : issueText(r.value)
   }
   if (name === 'search') {
-    const jql = String(input['jql'] ?? '')
-    const r = await wrap(() => search(fetch, jql, clamp(input['limit'], 1, 100, 20)))
+    const r = await wrap(() => searchUserJql(fetch, String(input['jql'] ?? ''), clamp(input['limit'], 1, 100, 20)))
     if (r.error !== undefined) return fail(r)
-    const { cards, more } = r.value
-    if (!cards.length) return `No issues match: ${jql}`
-    return [UNTRUSTED, '', `${cards.length} issues${more ? ' (more exist: narrow the JQL or raise limit)' : ''} for: ${jql}`, ...cards.map(cardLine)].join('\n')
+    const { cards, more, jql, resolved } = r.value
+    const note = resolved.length ? [`Issue types resolved to ids: ${resolved.map(x => `${x.from} → ${x.to}`).join(', ')}`] : []
+    if (!cards.length) return [`No issues match: ${jql}`, ...note, ZERO_HINT].join('\n')
+    return [UNTRUSTED, '', `${cards.length} issues${more ? ' (more exist: narrow the JQL or raise limit)' : ''} for: ${jql}`, ...note, ...cards.map(cardLine)].join('\n')
   }
   if (name === 'boards') {
     const r = await makeJira(fetch).boards({ project: String(input['project'] ?? '') })
@@ -687,6 +818,7 @@ function jiraSkills(listing: string): Source[] {
 export const register: Register = (on, options) => {
   settings = readSettings(options)
   route = undefined
+  typeCache = new Map()
 
   on('prompt.submit', async ($, e, next) => {
     await checkOffer($)

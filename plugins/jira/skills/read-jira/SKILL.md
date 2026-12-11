@@ -21,6 +21,8 @@ The jira mod gives you four read-only tools. They run with the user's own Jira t
 - **Read-only.** Nothing here writes to Jira. If the user asks to create, edit, comment, assign or move an issue, say it isn't available yet and don't look for another way (no `curl`, no other tool).
 - **Scope every JQL to a project** (`project = PROJ AND ...`) unless the user asks across projects, and always end it with an `ORDER BY`.
 - **Filter status by category, not by name:** `statusCategory = "To Do"`, `"In Progress"`, `Done`, or `!= Done`. Status names vary by project and language.
+- **Issue types may be named as Jira shows them.** Jira translates type names to each user's language ("Historia" for Story), but JQL only knows the original name or the id, and a translated name silently returns 0 issues. With `project = PROJ` in the JQL, `search` resolves type names to ids and reports an unknown one; without a project it cannot check them.
+- **Question an implausible 0.** A wrong literal in JQL returns no issues and no error. Before telling the user there are none, check the names in the query.
 - **Write issue keys as links:** `[PROJ-123](<site>/browse/PROJ-123)`; every tool result carries the URL.
 - **Read the issue when you need it.** Don't keep copies of Jira in files unless the user asks for one; when you quote an issue, cite it as the tool shows (`jira:PROJ-123 (<updated date>)`).
 
