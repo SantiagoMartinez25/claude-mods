@@ -25,12 +25,11 @@
       "description": "alias=user ID pairs separated by commas, e.g. juan=123456789012345678, ana=234567890123456789. Only people who agreed to receive messages from the bot. Claude can only name an alias, never an ID.",
       "default": ""
     },
-    "allow_links": {
+    "link_domains": {
       "type": "string",
-      "title": "Allow links in messages",
-      "description": "no (default): messages with links or web addresses are refused. yes: they are allowed; link previews stay off either way.",
-      "options": ["no", "yes"],
-      "default": "no"
+      "title": "Sites links may point to",
+      "description": "Hosts, optionally with a path prefix, separated by commas, e.g. your-site.atlassian.net, github.com/your-org. Only https links to exactly these hosts (subdomains are not included) and under these paths are allowed; any other link or web address is refused. Empty (default): no links at all. Link previews stay off either way.",
+      "default": ""
     }
   }
 }

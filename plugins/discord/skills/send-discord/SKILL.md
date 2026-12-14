@@ -19,6 +19,7 @@ The discord mod gives you two tools. They run with the user's own bot token, whi
 - **The bot is not the user.** It writes as an app account. When it is not obvious from the text, say who it is from ("Santiago asked me to tell you...").
 - **Aliases only.** Name recipients by the aliases `check` lists. If the person is not there, say so: only the user can add them, with `/plugin configure discord@claude-mods`. Do not look for another way to reach them (no other tool, script, `curl` or email).
 - **One message per call; few messages.** Do not split a refused or long message into parts unless the user asks. Never send the same message twice: after `DELIVERY_UNKNOWN`, tell the user and let them check Discord.
+- **Links only to the sites `check` lists**, written in full with `https://`. To share something elsewhere, describe where to find it instead.
 - **Never work around the screening.** When a message is refused (link, secret, card, CBU, invisible characters), tell the user why. Do not encode, space out, split or rephrase a value to get it through.
 - **Work data stays in work channels.** Do not paste code, credentials, client data or document excerpts into a DM. If the user wants to share a document, suggest sending its official link in the team's own tools.
 

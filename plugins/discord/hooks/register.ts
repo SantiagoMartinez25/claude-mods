@@ -12,8 +12,9 @@ import type { EngineInterface, HttpInit, HttpResponse, Register } from 'claude-c
 //   never an ID; and right before each send the recipient must still be a
 //   member of the configured server (the team's), which the bot must be in;
 // - each message is screened before anyone is asked: no invisible or control
-//   characters, no links unless the user allowed them, nothing that looks like
-//   a card number, a CBU, a token or a key;
+//   characters, no links but https links to the sites the user listed
+//   (link_domains), nothing that looks like a card number, a CBU, a token or
+//   a key;
 // - the user confirms every message in a dialog that shows it whole; anything
 //   but the exact "Send" answer, and any failure to ask, sends nothing;
 // - link previews and mentions are always off (flags SUPPRESS_EMBEDS,
@@ -49,11 +50,13 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,}$/
 
 type Fetch = (url: string, init?: HttpInit) => Promise<HttpResponse>
 type Recipient = { alias: string; id: string }
-type Settings = { token: string; serverId: string; recipients: Recipient[]; badRecipients: string[]; allowLinks: boolean }
+/** A site links may point to: a host, and optionally a path prefix on it. */
+type LinkRule = { host: string; path: string }
+type Settings = { token: string; serverId: string; recipients: Recipient[]; badRecipients: string[]; linkRules: LinkRule[]; badLinkRules: string[] }
 type Bot = { id: string; name: string; server: string }
 type Io = { fetch: Fetch; sleep: (ms: number) => Promise<void>; ask: (q: string) => Promise<string>; calls: number; budget: number }
 
-let settings: Settings = { token: '', serverId: '', recipients: [], badRecipients: [], allowLinks: false }
+let settings: Settings = { token: '', serverId: '', recipients: [], badRecipients: [], linkRules: [], badLinkRules: [] }
 // The bot behind the token, checked once per load.
 let vetted: Promise<Bot> | undefined
 let sends = 0
@@ -87,7 +90,29 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
     if (!m || !ALIAS_RE.test(alias) || !SNOWFLAKE_RE.test(id) || recipients.some(r => r.alias === alias)) badRecipients.push(pair.slice(0, 60))
     else recipients.push({ alias, id })
   }
-  return { token: s('bot_token').replace(/^Bot\s+/i, ''), serverId: s('server_id'), recipients, badRecipients, allowLinks: s('allow_links') === 'yes' }
+  const linkRules: LinkRule[] = []
+  const badLinkRules: string[] = []
+  for (const entry of s('link_domains').split(/[,\s]+/).filter(Boolean)) {
+    const raw = entry.replace(/^https:\/\//i, '').replace(/\/+$/, '')
+    const slash = raw.indexOf('/')
+    const host = (slash < 0 ? raw : raw.slice(0, slash)).toLowerCase()
+    const path = slash < 0 ? '' : raw.slice(slash).toLowerCase()
+    if (HOST_RE.test(host) && LINK_PATH_RE.test(path)) linkRules.push({ host, path })
+    else badLinkRules.push(entry.slice(0, 80))
+  }
+  return { token: s('bot_token').replace(/^Bot\s+/i, ''), serverId: s('server_id'), recipients, badRecipients, linkRules, badLinkRules }
+}
+
+const HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/
+const LINK_PATH_RE = /^(?:\/[a-z0-9._~-]+)*$/
+
+/** An https link with no credentials or port, to a listed host and under its path prefix. */
+export function linkAllowed(u: URL): boolean {
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false
+  // Encoded slashes, backslashes and dots could step out of a path prefix once a server decodes them.
+  if (/%2f|%5c|%2e|\\/i.test(u.pathname)) return false
+  const path = u.pathname.toLowerCase()
+  return settings.linkRules.some(r => u.hostname === r.host && (!r.path || path === r.path || path.startsWith(`${r.path}/`)))
 }
 
 function requireToken(): void {
@@ -242,6 +267,8 @@ function isInvisible(text: string): boolean {
   }
   return false
 }
+const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`]+/gi
+// What still reads as a link once the allowed URLs are taken out.
 const LINK_RES = [/\b[a-z][a-z0-9+.-]*:\/\/?\S/i, /\bwww\.\S/i, /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/\S*/i, /\b(?:discord\.gg|discord\.com\/invite)\b/i]
 const SECRET_RES: [string, RegExp][] = [
   ['a JWT', /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/],
@@ -269,16 +296,46 @@ export function luhn(digits: string): boolean {
 }
 
 /** Why a text may not be sent; empty when it may. Never echoes what matched. */
-export function screen(text: string, allowLinks: boolean): string[] {
+export function screen(text: string): string[] {
   const why: string[] = []
+  const notListed = settings.linkRules.length
+    ? 'it holds a link that is not an https link to a site in link_domains'
+    : 'it holds a link or a web address, and no site is allowed (link_domains is empty)'
   if (isInvisible(text)) why.push('it holds invisible, control or direction characters (zero-width, bidi, carriage return...), so what you approve could differ from what is sent')
-  if (!allowLinks && LINK_RES.some(re => re.test(text))) why.push('it holds a link or a web address, and links are off (allow_links: no)')
-  for (const run of text.match(/\d(?:[ .-]?\d)*/g) ?? []) {
+  // Each allowed link is replaced by its decoded path and query parts, so the
+  // checks below still see a secret or a number carried inside it.
+  let rest = text
+  for (const found of text.match(URL_RE) ?? []) {
+    const candidate = found.replace(/[).,;:!?\]*_~>]+$/, '')
+    let u: URL | undefined
+    try {
+      u = new URL(candidate)
+    } catch {
+      u = undefined
+    }
+    if (!u || !linkAllowed(u)) {
+      why.push(notListed)
+      continue
+    }
+    const decode = (x: string) => {
+      try {
+        return decodeURIComponent(x)
+      } catch {
+        return x
+      }
+    }
+    const query: string[] = []
+    u.searchParams.forEach((value, key) => query.push(key, value))
+    const parts = [...u.pathname.split('/').map(decode), ...query, decode(u.hash.slice(1))]
+    rest = rest.replace(candidate, ` ${parts.join(' ')} `)
+  }
+  if (LINK_RES.some(re => re.test(rest))) why.push(notListed)
+  for (const run of rest.match(/\d(?:[ .-]?\d)*/g) ?? []) {
     const digits = run.replace(/\D/g, '')
     if (digits.length === 22) why.push('it holds a 22-digit number, like a CBU')
     else if (digits.length >= 13 && digits.length <= 19 && luhn(digits)) why.push('it holds a number shaped like a card number')
   }
-  for (const [name, re] of SECRET_RES) if (re.test(text)) why.push(`it holds what looks like ${name}`)
+  for (const [name, re] of SECRET_RES) if (re.test(rest)) why.push(`it holds what looks like ${name}`)
   if (settings.token && text.includes(settings.token)) why.push('it holds the bot token')
   return [...new Set(why)]
 }
@@ -295,7 +352,7 @@ const TOOLS = [
   },
   {
     name: 'send_dm',
-    description: `Send one direct message from the user's Discord bot to a recipient the user allowed, by alias (see check), who must be a member of the configured server. Only when the user asked for this message to be sent. The user sees the exact text in a dialog and must confirm; a message with a link (unless the user allowed links), invisible characters, or anything like a card number, CBU, token or key is refused before asking. Up to ${MAX_CHARS} characters; at most ${MAX_SENDS_PER_SESSION} messages per session. ${DATA_NOTE}`,
+    description: `Send one direct message from the user's Discord bot to a recipient the user allowed, by alias (see check), who must be a member of the configured server. Only when the user asked for this message to be sent. The user sees the exact text in a dialog and must confirm; a message with a link other than https to a site the user listed (see check), invisible characters, or anything like a card number, CBU, token or key is refused before asking. Up to ${MAX_CHARS} characters; at most ${MAX_SENDS_PER_SESSION} messages per session. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -315,7 +372,9 @@ async function runCheck(io: Io): Promise<string> {
     settings.recipients.length ? `Recipients you may name: ${settings.recipients.map(r => r.alias).join(', ')}.` : `No recipients allowed yet: ask the user to add alias=ID pairs with ${CONFIGURE}.`,
   ]
   if (settings.badRecipients.length) lines.push(`Ignored recipient entries (not alias=ID with a numeric ID, or a repeated alias): ${settings.badRecipients.join('; ')}.`)
-  lines.push(`Links: ${settings.allowLinks ? 'allowed (previews off)' : 'refused'}. Messages this session: ${sends} of ${MAX_SENDS_PER_SESSION}.`)
+  const sites = settings.linkRules.map(r => `${r.host}${r.path}`)
+  lines.push(`Links: ${sites.length ? `only https links to ${sites.join(', ')} (previews off)` : 'none (no site in link_domains)'}. Messages this session: ${sends} of ${MAX_SENDS_PER_SESSION}.`)
+  if (settings.badLinkRules.length) lines.push(`Ignored link_domains entries (not a host or host/path): ${settings.badLinkRules.join('; ')}.`)
   return lines.join('\n')
 }
 
@@ -339,7 +398,7 @@ async function runSend(io: Io, input: Record<string, unknown>, info: SendInfo): 
   if (!text.trim()) throw new DcError('EMPTY_MESSAGE', 'The message is empty.', 'Write the message the user asked for.')
   if (text.length > MAX_CHARS) throw new DcError('TOO_LONG', `The message has ${text.length} characters; Discord takes ${MAX_CHARS}.`, 'Shorten it, or ask the user whether to send it in parts.')
   info.sha256 = await sha256(text)
-  const why = screen(text, settings.allowLinks)
+  const why = screen(text)
   if (why.length)
     throw new DcError('MESSAGE_REFUSED', `The message was not sent and the user was not asked: ${why.join('; ')}.`, 'Tell the user why. Rewrite it without that only if the user wants; never encode or split a value to get it past this check.')
   if (sends >= MAX_SENDS_PER_SESSION)

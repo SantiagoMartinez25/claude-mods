@@ -20,7 +20,7 @@ Every limit lives in the mod's code, which the model cannot skip:
 - **Bot tokens only.** Requests always carry `Bot <token>`. Before the first send, the token must belong to a bot account (`users/@me` → `bot: true`) whose application is private (Public Bot off) and has no privileged intents; otherwise every tool refuses. Automating a user account ("self-bot") breaks Discord's terms and does not work here.
 - **The token never reaches the model.** It is kept in Claude Code's secure storage, only goes into the Authorization header, and is scrubbed from every answer. The mod does not read environment variables.
 - **Recipients: allowlist plus server membership.** Recipients come only from the `recipients` option; Claude names an alias, never an ID. Right before each send, the mod asks Discord whether that person is still a member of the configured server (`server_id`); someone who left is refused.
-- **Screening before you are asked.** A message is refused, without asking you or calling Discord, when it holds invisible, control or text-direction characters (zero-width, bidi, carriage return...), a link or web address (unless `allow_links` is `yes`), a number shaped like a card (13-19 digits passing Luhn) or a CBU (22 digits), something like a JWT, a GitHub, Slack, Atlassian, AWS or API key, a private key, a long key-like string, or the bot token itself. The refusal says why, never what matched.
+- **Screening before you are asked.** A message is refused, without asking you or calling Discord, when it holds invisible, control or text-direction characters (zero-width, bidi, carriage return...), a link other than an `https` link to a site in `link_domains`, a number shaped like a card (13-19 digits passing Luhn) or a CBU (22 digits), something like a JWT, a GitHub, Slack, Atlassian, AWS or API key, a private key, a long key-like string, or the bot token itself. The refusal says why, never what matched.
 - **You confirm every message.** A dialog shows the recipient, the bot and the exact text. Only the exact answer **Send** sends; any other answer, a closed dialog, or a session with no one to ask (`claude -p`) sends nothing. This holds in every permission mode, auto and bypass included.
 - **No previews, no mentions.** Every message goes with `flags: 4` (SUPPRESS_EMBEDS), so Discord fetches no link, and `allowed_mentions: { parse: [] }`, so `@everyone` or a mention pings nobody.
 - **Known destinations only.** Six fixed requests to `https://discord.com/api/v10`: `GET /users/@me`, `GET /applications/@me`, `GET /guilds/<server_id>`, `GET /guilds/<server_id>/members/<id>`, `POST /users/@me/channels` and `POST /channels/<dm>/messages`. Anything else is refused in code. The `network.hosts` list in `plugin.json` only informs.
@@ -28,10 +28,21 @@ Every limit lives in the mod's code, which the model cannot skip:
 - **Audit log.** Every call adds one JSON line to `~/.claude/logs/discord-mod-<session id>.jsonl`: time, tool, alias, recipient ID, length, the message's **sha256** (to prove what was sent without keeping it), message ID, result, error code, requests and duration. Never the text, never the token.
 - **Second layer for prompt injection.** The tool's name contains `send`, so a `PreToolUse` guard that treats `mcp__.*send.*` tools as egress (such as a taint guard) also covers it.
 
+### Links
+
+Links are refused unless they point to a site you list in `link_domains`. Who receives the message does not make a link safe: a link carries data to **the site it points to**, and a link from a teammate's bot on the team's own channel gets clicked without a second look. A prompt injection that hides data in `https://some-site/?d=<data>` is exactly what this stops.
+
+- An entry is a host (`your-site.atlassian.net`) or a host with a path prefix (`github.com/your-org`). Hosts match exactly: `x.your-site.atlassian.net` is not included, and neither is `your-site.atlassian.net.evil.com`.
+- Only `https`, with no credentials (`user@host`) and no port. Encoded slashes, dots or backslashes in the path are refused, so a path prefix cannot be escaped.
+- A web address without `https://` (`www.x`, `x.com/y`, `discord.gg/...`) is always refused, even for a listed site: write the full link.
+- An allowed link is still screened: a token, card or CBU inside its path or query refuses the message.
+- **Prefer a path prefix on shared hosts.** `github.com` alone allows any repository on GitHub, including an attacker's; `github.com/your-org` allows only yours.
+
 ### Known limits
 
 - Screening is pattern-based: it catches common shapes, not every way to write a secret. Your confirmation is the last check; read the text.
 - The member check reads one member by ID through REST, which needs no privileged intent. It proves membership at send time, not identity.
+- An open redirect on a listed site (a page of it that forwards to any URL) would take a click elsewhere. List narrow paths when the site has one.
 - A message is plain text: Discord's markdown still renders (bold, code), but links do not preview and mentions do not ping.
 
 ## Set up the bot
@@ -53,7 +64,7 @@ Installing with `/plugin install` asks for these options; change them later with
 | `bot_token` | yes | stored in Claude Code's secure storage, not in settings.json |
 | `server_id` | yes | `123456789012345678` |
 | `recipients` | yes | `juan=234567890123456789, ana=345678901234567890` (aliases: lowercase letters, digits, `-`, `_`) |
-| `allow_links` | no | `no` (the default) or `yes` |
+| `link_domains` | no | `your-site.atlassian.net, github.com/your-org` (empty, the default: no links) |
 
 ### If the token leaks
 

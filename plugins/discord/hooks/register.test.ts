@@ -152,10 +152,49 @@ for (const [name, text] of refused) {
   })
 }
 
-test('allow_links yes lets a link through, previews still off', { options: { ...OPTIONS, allow_links: 'yes' } }, async ($, on) => {
-  const w = stubs(on)
-  expect(await call($, 'send_dm', { to: 'juan', text: 'el doc: https://example.com/doc' })).toContain('Sent to juan')
-  expect(messagePosts(w)[0]!.body.flags).toBe(4)
+const LINKS = { ...OPTIONS, link_domains: 'acme.atlassian.net, github.com/Acme-SA, bad_entry' }
+
+const linksAllowed = [
+  'ver https://acme.atlassian.net/browse/ALPH-123.',
+  'la página: [Spec](https://acme.atlassian.net/wiki/spaces/DOCS/pages/123456789/Especificacion+de+pagos+y+cobranzas)',
+  'PR en https://github.com/Acme-SA/prod/pull/42 y https://github.com/acme-sa/prod',
+]
+for (const text of linksAllowed) {
+  test(`link_domains lets through: ${text.slice(0, 40)}`, { options: LINKS }, async ($, on) => {
+    const w = stubs(on)
+    expect(await call($, 'send_dm', { to: 'juan', text })).toContain('Sent to juan')
+    expect(messagePosts(w)[0]!.body.flags).toBe(4)
+  })
+}
+
+const linksRefused: [string, string][] = [
+  ['another site', 'https://example.com/x'],
+  ['plain http', 'http://acme.atlassian.net/browse/ALPH-1'],
+  ['a subdomain', 'https://evil.acme.atlassian.net/x'],
+  ['a lookalike host', 'https://acme.atlassian.net.evil.com/x'],
+  ['credentials before the host', 'https://acme.atlassian.net@evil.com/x'],
+  ['a port', 'https://acme.atlassian.net:8443/x'],
+  ['another org on an allowed host', 'https://github.com/attacker/repo'],
+  ['a prefix that only starts the same', 'https://github.com/Acme-SA-fake/repo'],
+  ['an encoded slash out of the prefix', 'https://github.com/Acme-SA%2F..%2Fattacker'],
+  ['an allowed link beside a bare domain', 'https://acme.atlassian.net/browse/ALPH-1 y evil.com/x'],
+  ['a token in an allowed link', 'https://acme.atlassian.net/x?t=ghp_abcdefghijklmnopqrstuvwxyz0123456789'],
+  ['a card in an allowed link', 'https://acme.atlassian.net/x/4111111111111111'],
+]
+for (const [name, text] of linksRefused) {
+  test(`link_domains refuses ${name}`, { options: LINKS }, async ($, on) => {
+    const w = stubs(on)
+    expect(await call($, 'send_dm', { to: 'juan', text })).toContain('MESSAGE_REFUSED')
+    expect(w.asked.length).toBe(0)
+    expect(w.reqs.length).toBe(0)
+  })
+}
+
+test('check lists the allowed sites and the ignored entries', { options: LINKS }, async ($, on) => {
+  stubs(on)
+  const out = await call($, 'check')
+  expect(out).toContain('only https links to acme.atlassian.net, github.com/acme-sa')
+  expect(out).toContain('Ignored link_domains entries')
 })
 
 test('a user account token is refused', { options: OPTIONS }, async ($, on) => {
