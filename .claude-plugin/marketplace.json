@@ -28,6 +28,11 @@
       "name": "confluence",
       "source": "./plugins/confluence",
       "description": "Read-only Confluence Cloud tools for Claude (spaces, CQL search, page with citation, tree, citable copies), with the token kept away from the model and secrets in pages hidden."
+    },
+    {
+      "name": "discord",
+      "source": "./plugins/discord",
+      "description": "Send-only Discord DMs for Claude from your own private bot, to allowlisted members of your server, each message screened and confirmed by you, with the token kept away from the model."
     }
   ]
 }

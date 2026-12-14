@@ -10,6 +10,7 @@ Mods for the Claude Code terminal. Each mod lives in its own folder under `plugi
 | [`jira`](plugins/jira) | Read-only Jira Cloud tools for Claude: read an issue, search with JQL, list a project's boards and see a board by column. Works with any Jira Cloud site; installing it asks for the site URL, email and API token, which never reach the model. Other mods read Jira through it. |
 | [`jira-viewer`](plugins/jira-viewer) | Shows Jira issues in a side pane next to the chat: preview and search in natural language, read-only for now. Reads Jira through the `jira` mod, so it needs that one installed. |
 | [`confluence`](plugins/confluence) | Read-only Confluence Cloud tools for Claude: list spaces, search with CQL, read a page with a ready citation, walk a page tree, and save citable copies or a space inventory inside your project. Works with any Confluence Cloud site; installing it asks for the site, email and a scoped read-only token, which never reach the model. Secret-looking values in pages are hidden. |
+| [`discord`](plugins/discord) | Send-only Discord tool for Claude: a DM from your own private bot to a person on your allowlist who is a member of your server. Each message is screened for links, invisible characters and secrets, and you confirm it in a dialog; previews and mentions are off. Installing it asks for the bot token, which never reaches the model, the server ID and the recipients. Get your security team's approval before using it on a corporate network. |
 
 ## Install
 
