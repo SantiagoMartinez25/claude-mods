@@ -226,7 +226,7 @@ test('a 429 on the post is waited out and retried once', { options: OPTIONS }, a
   expect(messagePosts(w).length).toBe(2)
 })
 
-test('no server configured, nothing is called', { options: { ...OPTIONS, server_id: '' } }, async ($, on) => {
+test('a blank server ID is refused, nothing is called', { options: { ...OPTIONS, server_id: '   ' } }, async ($, on) => {
   const w = stubs(on)
   expect(await call($, 'send_dm', { to: 'juan', text: 'hola' })).toContain('MISSING_SERVER')
   expect(w.reqs.length).toBe(0)

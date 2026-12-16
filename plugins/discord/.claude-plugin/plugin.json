@@ -1,6 +1,6 @@
 {
   "name": "discord",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Send-only Discord tool for Claude: a DM from your own private bot to an allowlisted recipient, each message screened for links and secrets and confirmed by you, with the token kept away from the model.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",
@@ -11,19 +11,19 @@
       "title": "Discord bot token",
       "description": "The token of your own private bot (Developer Portal → your application → Bot → Reset Token). Public Bot off, no privileged intents. A user account token does not work and is refused.",
       "sensitive": true,
-      "required": false
+      "required": true
     },
     "server_id": {
       "type": "string",
       "title": "Server ID",
       "description": "The Discord server whose members the bot may write to (Developer Mode on, right-click the server → Copy Server ID). The bot must be in it; a recipient who is not a member is refused.",
-      "default": ""
+      "required": true
     },
     "recipients": {
       "type": "string",
       "title": "Allowed recipients",
       "description": "alias=user ID pairs separated by commas, e.g. juan=123456789012345678, ana=234567890123456789. Only people who agreed to receive messages from the bot. Claude can only name an alias, never an ID.",
-      "default": ""
+      "required": true
     },
     "link_domains": {
       "type": "string",
