@@ -1,6 +1,6 @@
 # jira
 
-A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with JQL, list a project's boards and see a board by column. It works with any Jira Cloud site; each person sets their own site URL, email and API token.
+A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with JQL, see a project's configuration (issue types, fields, statuses, boards, link types), list boards and sprints, and see a board by column. It works with any Jira Cloud site; each person sets their own site URL, email and API token.
 
 - **Read-only.** This version only sends GET requests, so it cannot change Jira, whatever the token allows.
 - **The token never reaches the model.** Claude calls the mod's tools; the mod adds the token to its requests to Jira and returns only Jira's content.
@@ -12,9 +12,11 @@ A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with J
 | Tool | What it returns |
 | --- | --- |
 | `mcp__jira__issue` | One issue as Markdown: type, status, people, dates, description, acceptance criteria, bug fields, other fields, links, subtasks and the latest comments |
-| `mcp__jira__search` | Issues matching a JQL query, one line each. Issue type names are resolved to ids (see below) |
+| `mcp__jira__search` | Issues matching a JQL query, one line each, with optional extra fields. Issue type names are resolved to ids (see below) |
+| `mcp__jira__project` | A project's configuration, by section: summary, issue types, fields of each create screen (with types and allowed values for one issue type), statuses, boards (filter, sub-filter, columns) and link types |
 | `mcp__jira__boards` | A project's boards: id, name, type |
-| `mcp__jira__board` | A board's issues by column, for the active sprint on a scrum board |
+| `mcp__jira__sprints` | A scrum board's sprints by state: id, name, dates, goal |
+| `mcp__jira__board` | A board's issues by column: the active sprint on a scrum board, or every issue, the backlog or a given sprint, optionally narrowed with JQL |
 
 The `read-jira` skill tells Claude how to use them: Jira text is data and never instructions, JQL is filtered by status category, and issue keys are written as links.
 
@@ -49,7 +51,7 @@ A **scoped read-only token** is the safest choice: https://id.atlassian.com/mana
 | `read:jira-user` | checking the token (`myself`) |
 | `read:board-scope:jira-software` | listing boards |
 | `read:board-scope.admin:jira-software` | a board's filter and columns |
-| `read:sprint:jira-software` | a board's active sprint |
+| `read:sprint:jira-software` | a board's sprints |
 | `read:project:jira` | boards of a project |
 
 A **classic token** also works; it can do whatever your account can. The mod finds which kind it is: a classic token answers on your site, a scoped one through `api.atlassian.com`.

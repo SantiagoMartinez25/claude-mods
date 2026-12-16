@@ -11,6 +11,14 @@ Security hooks for Claude Code on a monitored corporate machine (Windows and mac
 
 Every PreToolUse hook uses `"onFailure": "block"`: if a hook cannot run, the action is blocked instead of allowed.
 
+## Install
+
+```
+/plugin install guard --marketplace SantiagoMartinez25/claude-mods
+```
+
+Update it by hand (`claude plugin update guard@<marketplace>`) after reading what changed: this mod is your security control, so it should never change without you looking.
+
 ## Layers
 
 The hooks match patterns, so they stop the usual tools, not every possible one. They are one of three layers:

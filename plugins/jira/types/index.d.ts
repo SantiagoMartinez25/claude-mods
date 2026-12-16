@@ -73,7 +73,8 @@ export type Jira = {
   /** The last issues the token's account created. */
   recent: (input?: { limit?: number }) => Promise<JiraResult<JiraCard[]>>
   boards: (input: { project: string }) => Promise<JiraResult<JiraBoard[]>>
-  board: (input: { id: number; sprint?: 'active' | 'all'; limit?: number }) => Promise<JiraResult<JiraBoardView>>
+  /** sprint: 'active' (default), 'all', 'backlog' or a numeric sprint id; only scrum boards take the last two. */
+  board: (input: { id: number; sprint?: 'active' | 'all' | 'backlog' | (string & {}); limit?: number }) => Promise<JiraResult<JiraBoardView>>
 }
 
 declare module 'claude-code' {

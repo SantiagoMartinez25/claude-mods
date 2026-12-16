@@ -1,18 +1,20 @@
 ---
 name: read-jira
-description: Read Jira Cloud with the jira mod's read-only tools (issue, search, boards, board). Use it when the user names an issue key like PROJ-123, asks what is in a sprint, a board or a backlog, or wants issues found, read, summarized or cited. It cannot create, edit, comment or transition issues.
+description: Read Jira Cloud with the jira mod's read-only tools (issue, search, project, boards, sprints, board). Use it when the user names an issue key like PROJ-123, asks what is in a sprint, a board or a backlog, wants issues found, read, summarized or cited, or needs a project's issue types, fields, statuses, board filters or columns. It cannot create, edit, comment or transition issues.
 ---
 
 # Read Jira
 
-The jira mod gives you four read-only tools. They run with the user's own Jira token, which you never see and must never ask for.
+The jira mod gives you six read-only tools. They run with the user's own Jira token, which you never see and must never ask for.
 
 | Need | Tool |
 | --- | --- |
 | Read an issue: fields, acceptance criteria, links, subtasks, comments | `mcp__jira__issue` with `key` (and `comments` for more than 5) |
-| Find issues | `mcp__jira__search` with `jql` and `limit` |
+| Find issues | `mcp__jira__search` with `jql` and `limit` (and `fields` for extra columns such as `created` or a `customfield_…`) |
+| A project's configuration: issue types and their ids, fields of a type (ids, required, allowed values), statuses, board filters and columns, link types | `mcp__jira__project` with `project`, `section` and, for fields, `issue_type` |
 | A project's boards | `mcp__jira__boards` with `project` |
-| What is on a board, by column (the active sprint on a scrum board) | `mcp__jira__board` with `board_id` |
+| A scrum board's sprints | `mcp__jira__sprints` with `board_id` (and `state`: active, future, closed) |
+| What is on a board, by column | `mcp__jira__board` with `board_id`; `sprint` active (default), all, backlog or a sprint id; `jql` to narrow it |
 
 ## Rules
 

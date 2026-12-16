@@ -419,11 +419,26 @@ const clamp = (n: unknown, lo: number, hi: number, def: number) => {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def
 }
 
-async function search(fetch: Fetch, jql: string, limit: number): Promise<{ cards: JiraCard[]; raw: any[]; more: boolean }> {
+type Extra = { id: string; name: string }
+type Found = { cards: JiraCard[]; raw: any[]; more: boolean; extras: Extra[] }
+
+const FIELD_ID_RE = /^[A-Za-z][A-Za-z0-9_.]*$/
+
+/** Extra field ids asked for, beyond the card fields: `created`, `duedate`, `customfield_10020`... */
+function extraFields(raw: unknown): string[] {
+  const ids = String(raw ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  const bad = ids.filter(id => !FIELD_ID_RE.test(id))
+  if (bad.length) throw new JiraError(`"${bad[0]}" no es un id de campo (ej.: created, duedate, customfield_10020). Los ids están en la sección fields de la herramienta project.`)
+  return [...new Set(ids)].filter(id => !CARD_FIELDS.split(',').includes(id)).slice(0, 10)
+}
+
+async function search(fetch: Fetch, jql: string, limit: number, extra: string[] = []): Promise<Found> {
   if (!jql.trim()) throw new JiraError('Falta la consulta JQL.')
-  const res = await api(fetch, '/rest/api/3/search/jql', { jql, fields: CARD_FIELDS, maxResults: limit })
+  const fields = [CARD_FIELDS, ...extra].join(',')
+  const res = await api(fetch, '/rest/api/3/search/jql', { jql, fields, maxResults: limit, ...(extra.length ? { expand: 'names' } : {}) })
   const raw = (res.issues ?? []) as any[]
-  return { cards: raw.map(card), raw, more: Boolean(res.nextPageToken) }
+  const names = (res.names ?? {}) as Record<string, string>
+  return { cards: raw.map(card), raw, more: Boolean(res.nextPageToken), extras: extra.map(id => ({ id, name: String(names[id] ?? id) })) }
 }
 
 // --- Issue type names in JQL ---------------------------------------------------
@@ -551,10 +566,10 @@ async function resolveIssueTypes(fetch: Fetch, jql: string): Promise<Resolved> {
 const ZERO_HINT =
   'Before concluding there are none, check every literal in the JQL: JQL only knows original names or ids, never the translated names Jira displays (issue types are resolved automatically when the JQL names its project; filter statuses by statusCategory).'
 
-async function searchUserJql(fetch: Fetch, jql: string, limit: number) {
+async function searchUserJql(fetch: Fetch, jql: string, limit: number, extra: string[] = []) {
   if (!jql.trim()) throw new JiraError('Falta la consulta JQL.')
   const r = await resolveIssueTypes(fetch, jql)
-  return { ...(await search(fetch, r.jql, limit)), jql: r.jql, resolved: r.resolved }
+  return { ...(await search(fetch, r.jql, limit, extra)), jql: r.jql, resolved: r.resolved }
 }
 
 async function getBoards(fetch: Fetch, project: string): Promise<JiraBoard[]> {
@@ -565,20 +580,53 @@ async function getBoards(fetch: Fetch, project: string): Promise<JiraBoard[]> {
 
 const withoutOrder = (jql: string) => jql.replace(/\border\s+by\b[\s\S]*$/i, '').trim()
 
-async function getBoard(fetch: Fetch, id: number, sprint: 'active' | 'all', limit: number): Promise<JiraBoardView> {
+/** active | all | backlog | a numeric sprint id; anything else is refused. */
+type SprintPick = string
+
+function sprintPick(raw: unknown): SprintPick {
+  const s = String(raw ?? 'active').trim().toLowerCase() || 'active'
+  if (s === 'active' || s === 'all' || s === 'backlog' || /^\d{1,10}$/.test(s)) return s
+  throw new JiraError(`sprint tiene que ser active, all, backlog o el id numérico de un sprint (lo da la herramienta sprints), no "${String(raw).slice(0, 40)}".`)
+}
+
+async function boardConfig(fetch: Fetch, id: number) {
   if (!Number.isInteger(id) || id <= 0) throw new JiraError('El id del tablero tiene que ser un número.')
   const conf = await api(fetch, `/rest/agile/1.0/board/${id}/configuration`)
   const board: JiraBoard = { id, name: String(conf.name ?? ''), type: String(conf.type ?? '') }
   const filterId = conf.filter?.id
-  if (!filterId) throw new JiraError(`El tablero ${id} no tiene un filtro que tu cuenta pueda leer.`)
-  const filter = await api(fetch, `/rest/api/3/filter/${filterId}`)
-  const parts = [`(${withoutOrder(String(filter.jql ?? ''))})`]
-  if (conf.subQuery?.query) parts.push(`(${conf.subQuery.query})`)
-  if (sprint === 'active' && board.type === 'scrum') {
-    const sp = await api(fetch, `/rest/agile/1.0/board/${id}/sprint`, { state: 'active' })
-    const ids = ((sp.values ?? []) as any[]).map(s => s.id)
-    if (!ids.length) throw new JiraError(`El tablero ${board.name || id} no tiene un sprint activo.`)
-    parts.push(`sprint in (${ids.join(', ')})`)
+  const filterJql = filterId ? String((await api(fetch, `/rest/api/3/filter/${filterId}`)).jql ?? '') : ''
+  const columns = ((conf.columnConfig?.columns ?? []) as any[]).map(c => ({
+    name: String(c.name ?? ''),
+    statusIds: ((c.statuses ?? []) as any[]).map(s => String(s.id)),
+  }))
+  return { conf, board, filterId: filterId ? String(filterId) : '', filterJql, subQuery: String(conf.subQuery?.query ?? ''), columns }
+}
+
+async function getBoard(fetch: Fetch, id: number, sprint: SprintPick, limit: number, extraJql = ''): Promise<JiraBoardView> {
+  const { conf, board, filterJql, subQuery } = await boardConfig(fetch, id)
+  if (!filterJql) throw new JiraError(`El tablero ${id} no tiene un filtro que tu cuenta pueda leer.`)
+  const parts = [`(${withoutOrder(filterJql)})`]
+  if (subQuery) parts.push(`(${subQuery})`)
+  if (sprint !== 'all' && board.type === 'scrum') {
+    if (sprint === 'active') {
+      const sp = await api(fetch, `/rest/agile/1.0/board/${id}/sprint`, { state: 'active' })
+      const ids = ((sp.values ?? []) as any[]).map(s => s.id)
+      if (!ids.length) throw new JiraError(`El tablero ${board.name || id} no tiene un sprint activo. Mirá los próximos con la herramienta sprints, o pedí sprint "backlog" o "all".`)
+      parts.push(`sprint in (${ids.join(', ')})`)
+    } else if (sprint === 'backlog') {
+      parts.push('sprint is EMPTY AND statusCategory != Done') // approximation: no sprint and not done
+    } else {
+      parts.push(`sprint = ${sprint}`)
+    }
+  } else if (sprint !== 'all' && sprint !== 'active') {
+    throw new JiraError(`El tablero ${board.name || id} es ${board.type || 'kanban'}: solo los tableros scrum tienen sprints. Pedilo sin sprint.`)
+  }
+  if (extraJql.trim()) {
+    const own = withoutOrder(extraJql)
+    const project = projectsIn(filterJql)[0]
+    // The board filter names the project, so type names in the extra JQL resolve against it.
+    const r = await resolveIssueTypes(fetch, project && !projectsIn(own).length ? `project = ${project} AND (${own})` : own)
+    parts.push(`(${r.jql})`)
   }
   const jql = `${parts.join(' AND ')} ORDER BY Rank ASC`
   const found = await search(fetch, jql, limit)
@@ -593,6 +641,151 @@ async function getBoard(fetch: Fetch, id: number, sprint: 'active' | 'all', limi
     ;(col ? col.cards : other).push(found.cards[i]!)
   })
   return { board, columns, other, jql, isTruncated: found.more }
+}
+
+// --- Sprints -------------------------------------------------------------------
+
+const SPRINT_STATES = ['active', 'future', 'closed']
+
+async function getSprints(fetch: Fetch, id: number, rawState: unknown, limit: number) {
+  const { board } = await boardConfig(fetch, id)
+  if (board.type !== 'scrum') throw new JiraError(`El tablero ${board.name || id} es ${board.type || 'kanban'}: solo los tableros scrum tienen sprints. Usá la herramienta board para verlo por columna.`)
+  const state = String(rawState ?? 'active,future').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  const bad = state.find(s => !SPRINT_STATES.includes(s))
+  if (bad) throw new JiraError(`"${bad}" no es un estado de sprint: usá active, future o closed (separados por comas).`)
+  const out: any[] = []
+  for (let startAt = 0; out.length < limit; ) {
+    const page = await api(fetch, `/rest/agile/1.0/board/${id}/sprint`, { state: state.join(','), startAt, maxResults: 50 })
+    const values = (page.values ?? []) as any[]
+    out.push(...values)
+    if (page.isLast !== false || !values.length) break
+    startAt += values.length
+  }
+  return { board, sprints: out.slice(0, limit), more: out.length > limit }
+}
+
+// --- Project profile -------------------------------------------------------------
+// What the skill kept in profiles/<KEY>.json, read live instead: issue types with their JQL
+// names, the fields of each create screen, statuses per type, boards with filter and columns,
+// and link types. Found once per load per project and section.
+
+const PROJECT_SECTIONS = ['summary', 'issue_types', 'fields', 'statuses', 'boards', 'link_types']
+let profileCache = new Map<string, Promise<string>>()
+
+function cached(key: string, build: () => Promise<string>): Promise<string> {
+  let found = profileCache.get(key)
+  if (!found) {
+    found = build().catch(err => {
+      profileCache.delete(key) // asked again next time, after a fix
+      throw err
+    })
+    profileCache.set(key, found)
+  }
+  return found
+}
+
+async function createFields(fetch: Fetch, project: string, typeId: string): Promise<any[]> {
+  const fields: any[] = []
+  for (let startAt = 0; ; ) {
+    const page = await api(fetch, `/rest/api/3/issue/createmeta/${project}/issuetypes/${typeId}`, { startAt, maxResults: 200 })
+    const values = (page.fields ?? page.results ?? []) as any[]
+    fields.push(...values)
+    if (!values.length || fields.length >= Number(page.total ?? 0)) break
+    startAt += values.length
+  }
+  return fields
+}
+
+const fieldLine = (f: any) => {
+  const allowed = Array.isArray(f.allowedValues) && f.allowedValues.length
+    ? ` · values: ${f.allowedValues.slice(0, 30).map((v: any) => v.name ?? v.value ?? v.key ?? v.id).join(', ')}${f.allowedValues.length > 30 ? ', …' : ''}`
+    : ''
+  return `- ${f.name} (${f.fieldId ?? f.key})${f.required ? ' · required' : ''} · ${f.schema?.custom ? String(f.schema.custom).split(':').pop() : f.schema?.type ?? '?'}${allowed}`
+}
+
+async function getProject(fetch: Fetch, rawProject: string, rawSection: unknown, rawType: unknown): Promise<string> {
+  const project = rawProject.trim().toUpperCase()
+  if (!PROJECT_RE.test(project)) throw new JiraError(`"${rawProject}" no es una clave de proyecto (ej.: PROJ).`)
+  const section = String(rawSection ?? 'summary').trim().toLowerCase() || 'summary'
+  if (!PROJECT_SECTIONS.includes(section)) throw new JiraError(`section tiene que ser una de: ${PROJECT_SECTIONS.join(', ')}.`)
+  const wanted = String(rawType ?? '').trim()
+  const types = await issueTypesOf(fetch, project)
+  const typeLine = (t: IssueType) => `- ${describeType(t)}`
+
+  if (section === 'summary')
+    return cached(`${project}:summary`, async () => {
+      const proj = await api(fetch, `/rest/api/3/project/${project}`)
+      const boards = await getBoards(fetch, project)
+      return [
+        `# ${proj.name ?? project} (${project}) · ${proj.style ?? proj.projectTypeKey ?? ''}`.trim(),
+        `${settings.site}/browse/${project}`,
+        '',
+        '## Issue types (name = id)',
+        'In JQL use the id or the JQL name, never the translated name; search resolves translated names by itself.',
+        ...types.map(typeLine),
+        '',
+        '## Boards',
+        ...(boards.length ? boards.map(b => `- ${b.id} · ${b.name} · ${b.type}`) : ['(none you can see)']),
+        '',
+        'More: section fields (with issue_type), statuses, boards (filter and columns), link_types.',
+      ].join('\n')
+    })
+
+  if (section === 'issue_types') return ['## Issue types (name = id)', ...types.map(typeLine)].join('\n')
+
+  if (section === 'statuses')
+    return cached(`${project}:statuses`, async () => {
+      const raw = await api(fetch, `/rest/api/3/project/${project}/statuses`)
+      const byId = new Map(types.map(t => [t.id, t]))
+      return ((Array.isArray(raw) ? raw : []) as any[])
+        .map(t => {
+          const it = byId.get(String(t.id))
+          const head = `## ${it ? describeType(it) : String(t.name ?? t.id)}`
+          return [head, ...((t.statuses ?? []) as any[]).map(s => `- ${s.name} (id ${s.id}) · ${s.statusCategory?.name ?? '?'}`)].join('\n')
+        })
+        .join('\n\n')
+    })
+
+  if (section === 'link_types')
+    return cached('link_types', async () => {
+      const raw = await api(fetch, '/rest/api/3/issueLinkType')
+      return ['## Link types', ...((raw.issueLinkTypes ?? []) as any[]).map(l => `- ${l.name} (id ${l.id}): outward "${l.outward}", inward "${l.inward}"`)].join('\n')
+    })
+
+  if (section === 'boards')
+    return cached(`${project}:boards`, async () => {
+      const boards = await getBoards(fetch, project)
+      if (!boards.length) return 'This project has no boards you can see.'
+      const statusName = new Map<string, string>()
+      const raw = await api(fetch, `/rest/api/3/project/${project}/statuses`)
+      for (const t of (Array.isArray(raw) ? raw : []) as any[]) for (const s of t.statuses ?? []) statusName.set(String(s.id), String(s.name))
+      const out: string[] = []
+      for (const b of boards) {
+        const c = await boardConfig(fetch, b.id)
+        out.push(
+          `## ${b.name} (id ${b.id}, ${b.type})`,
+          `Filter${c.filterId ? ` ${c.filterId}` : ''}: ${c.filterJql || '(not readable)'}`,
+          ...(c.subQuery ? [`Sub-filter: ${c.subQuery}`] : []),
+          'Columns:',
+          ...c.columns.map(col => `- ${col.name}: ${col.statusIds.map(id => statusName.get(id) ?? id).join(', ') || '(no statuses)'}`),
+          '',
+        )
+      }
+      return out.join('\n').trimEnd()
+    })
+
+  // fields
+  const pick = wanted ? types.filter(t => norm(t.name) === norm(wanted) || norm(t.jqlName) === norm(wanted) || t.id === wanted) : types
+  if (wanted && !pick.length) throw new JiraError(`"${wanted}" no es un tipo de issue de ${project}. Tipos válidos (nombre = id): ${types.map(describeType).join('; ')}`)
+  const parts: string[] = []
+  for (const t of pick)
+    parts.push(
+      await cached(`${project}:fields:${t.id}`, async () => {
+        const fields = await createFields(fetch, project, t.id)
+        return [`## ${describeType(t)}`, ...(wanted ? fields.map(fieldLine) : fields.map(f => `- ${f.name} (${f.fieldId ?? f.key})${f.required ? ' *' : ''}`))].join('\n')
+      }),
+    )
+  return [...(wanted ? [] : ['Fields of each create screen (* = required). Ask with issue_type for types and allowed values.', '']), ...parts].join('\n\n')
 }
 
 async function access(fetch: Fetch): Promise<JiraAccess> {
@@ -615,7 +808,7 @@ function makeJira(fetch: Fetch): Jira {
       wrap(async () => (await search(fetch, 'creator = currentUser() ORDER BY created DESC', clamp(input?.limit, 1, 50, 5))).cards),
     boards: input => wrap(() => getBoards(fetch, String(input?.project ?? ''))),
     board: input =>
-      wrap(() => getBoard(fetch, Number(input?.id), input?.sprint === 'all' ? 'all' : 'active', clamp(input?.limit, 1, 100, 100))),
+      wrap(async () => getBoard(fetch, Number(input?.id), sprintPick(input?.sprint), clamp(input?.limit, 1, 100, 100))),
   }
 }
 
@@ -678,8 +871,36 @@ const TOOLS = [
       properties: {
         jql: { type: 'string', description: 'JQL, e.g. project = PROJ AND statusCategory != Done ORDER BY updated DESC' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max issues (default 20)' },
+        fields: { type: 'string', description: 'Extra field ids to show on each line, comma separated (max 10), e.g. created,duedate,customfield_10020. Ids are in the fields section of the project tool.' },
       },
       required: ['jql'],
+    },
+  },
+  {
+    name: 'project',
+    description:
+      "A Jira project's configuration (read-only), read live: summary (issue types with ids and JQL names, boards), issue_types, fields (of each create screen; with issue_type, also types and allowed values), statuses (per issue type, with category), boards (filter JQL, sub-filter and columns with their statuses) or link_types. Use it to find a field id, the statuses of a type, or what a board shows.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: 'Project key, e.g. PROJ' },
+        section: { type: 'string', enum: ['summary', 'issue_types', 'fields', 'statuses', 'boards', 'link_types'], description: 'Default summary' },
+        issue_type: { type: 'string', description: 'For section fields: an issue type name (as Jira shows it or its JQL name) or id' },
+      },
+      required: ['project'],
+    },
+  },
+  {
+    name: 'sprints',
+    description: 'List the sprints of a scrum Jira board (read-only): id, name, state, dates and goal. Kanban boards have none. Use a sprint id with the board tool.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        board_id: { type: 'integer', description: 'Board id from the boards tool' },
+        state: { type: 'string', description: 'Comma list of active, future, closed (default active,future)' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max sprints (default 20)' },
+      },
+      required: ['board_id'],
     },
   },
   {
@@ -694,12 +915,13 @@ const TOOLS = [
   {
     name: 'board',
     description:
-      "Show a Jira board by column (read-only): the board's own filter, its columns and the issues in each. On a scrum board it shows the active sprint unless sprint is \"all\".",
+      "Show a Jira board by column (read-only): the board's own filter, its columns and the issues in each. On a scrum board it shows the active sprint unless sprint says otherwise.",
     inputSchema: {
       type: 'object',
       properties: {
         board_id: { type: 'integer', description: 'Board id from the boards tool' },
-        sprint: { type: 'string', enum: ['active', 'all'], description: 'Scrum boards: the active sprint (default) or every issue of the filter' },
+        sprint: { type: 'string', description: 'Scrum boards: active (default), all (every issue of the filter), backlog (no sprint and not done) or a sprint id from the sprints tool' },
+        jql: { type: 'string', description: 'Extra JQL ANDed to the board filter, e.g. assignee = currentUser()' },
       },
       required: ['board_id'],
     },
@@ -713,12 +935,31 @@ async function runTool(fetch: Fetch, name: string, input: Record<string, unknown
     return r.error !== undefined ? fail(r) : issueText(r.value)
   }
   if (name === 'search') {
-    const r = await wrap(() => searchUserJql(fetch, String(input['jql'] ?? ''), clamp(input['limit'], 1, 100, 20)))
+    const r = await wrap(() => searchUserJql(fetch, String(input['jql'] ?? ''), clamp(input['limit'], 1, 100, 20), extraFields(input['fields'])))
     if (r.error !== undefined) return fail(r)
-    const { cards, more, jql, resolved } = r.value
+    const { cards, raw, more, jql, resolved, extras } = r.value
     const note = resolved.length ? [`Issue types resolved to ids: ${resolved.map(x => `${x.from} → ${x.to}`).join(', ')}`] : []
     if (!cards.length) return [`No issues match: ${jql}`, ...note, ZERO_HINT].join('\n')
-    return [UNTRUSTED, '', `${cards.length} issues${more ? ' (more exist: narrow the JQL or raise limit)' : ''} for: ${jql}`, ...note, ...cards.map(cardLine)].join('\n')
+    const line = (c: JiraCard, i: number) =>
+      cardLine(c) + extras.map(x => ` · ${x.name}: ${simplify(raw[i]?.fields?.[x.id]).replace(/\s+/g, ' ').slice(0, 300) || '—'}`).join('')
+    return [UNTRUSTED, '', `${cards.length} issues${more ? ' (more exist: narrow the JQL or raise limit)' : ''} for: ${jql}`, ...note, ...cards.map(line)].join('\n')
+  }
+  if (name === 'project') {
+    const r = await wrap(() => getProject(fetch, String(input['project'] ?? ''), input['section'], input['issue_type']))
+    return r.error !== undefined ? fail(r) : `${UNTRUSTED}\n\n${r.value}`
+  }
+  if (name === 'sprints') {
+    const r = await wrap(() => getSprints(fetch, Number(input['board_id']), input['state'], clamp(input['limit'], 1, 100, 20)))
+    if (r.error !== undefined) return fail(r)
+    const { board, sprints, more } = r.value
+    if (!sprints.length) return `Board ${board.name} (id ${board.id}) has no sprints in that state.`
+    const day = (d: unknown) => (d ? String(d).slice(0, 10) : '?')
+    return [
+      UNTRUSTED,
+      '',
+      `# Sprints of ${board.name} (id ${board.id})${more ? ' (more exist: raise limit)' : ''}`,
+      ...sprints.map((s: any) => `- ${s.id} · ${s.name} · ${s.state} · ${day(s.startDate)} → ${day(s.endDate)}${s.goal ? ` · goal: ${String(s.goal).replace(/\s+/g, ' ')}` : ''}`),
+    ].join('\n')
   }
   if (name === 'boards') {
     const r = await makeJira(fetch).boards({ project: String(input['project'] ?? '') })
@@ -726,8 +967,9 @@ async function runTool(fetch: Fetch, name: string, input: Record<string, unknown
     return r.value.length ? r.value.map(b => `- ${b.id} · ${b.name} · ${b.type}`).join('\n') : 'This project has no boards you can see.'
   }
   if (name === 'board') {
-    const sprint = input['sprint'] === 'all' ? 'all' : 'active'
-    const r = await makeJira(fetch).board({ id: Number(input['board_id']), sprint })
+    const r = await wrap(async () =>
+      getBoard(fetch, Number(input['board_id']), sprintPick(input['sprint']), 100, String(input['jql'] ?? '')),
+    )
     if (r.error !== undefined) return fail(r)
     const v = r.value
     const out = [UNTRUSTED, '', `# Board ${v.board.name} (${v.board.type}, id ${v.board.id})`, `JQL: ${v.jql}${v.isTruncated ? ' (first 100 issues only)' : ''}`]
@@ -819,6 +1061,7 @@ export const register: Register = (on, options) => {
   settings = readSettings(options)
   route = undefined
   typeCache = new Map()
+  profileCache = new Map()
 
   on('prompt.submit', async ($, e, next) => {
     await checkOffer($)

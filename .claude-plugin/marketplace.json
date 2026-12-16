@@ -12,7 +12,7 @@
     {
       "name": "jira",
       "source": "./plugins/jira",
-      "description": "Read-only Jira Cloud tools for Claude (issue, JQL search, boards), with the token kept away from the model."
+      "description": "Read-only Jira Cloud tools for Claude (issue, JQL search, project configuration, boards and sprints), with the token kept away from the model."
     },
     {
       "name": "jira-viewer",
@@ -33,6 +33,11 @@
       "name": "discord",
       "source": "./plugins/discord",
       "description": "Send-only Discord DMs for Claude from your own private bot, to allowlisted members of your server, each message screened and confirmed by you, with the token kept away from the model."
+    },
+    {
+      "name": "guard",
+      "source": "./plugins/guard",
+      "description": "Security hooks for Claude Code on a monitored corporate machine (Windows and macOS): blocks downloads, installs, admin and security changes and credential reads, logs every tool call, and asks before outbound actions once the session has read untrusted content."
     }
   ]
 }

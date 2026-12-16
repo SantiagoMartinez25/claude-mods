@@ -81,7 +81,31 @@ function jiraStub(on: any, routeKind: Route) {
         columnConfig: { columns: [{ name: 'Por hacer', statuses: [{ id: '1' }] }, { name: 'En curso', statuses: [{ id: '3' }] }] },
       })
     if (path === '/rest/api/3/filter/77') return reply(200, { jql: 'project = PROJ ORDER BY Rank ASC' })
-    if (path === '/rest/agile/1.0/board/5/sprint') return reply(200, { values: [{ id: 12 }] })
+    if (path === '/rest/agile/1.0/board/5/sprint') {
+      const state = new URL(url).searchParams.get('state') ?? ''
+      const all = [
+        { id: 12, name: 'Sprint 12', state: 'active', startDate: '2026-12-01T00:00:00Z', endDate: '2026-12-15T00:00:00Z', goal: 'Login' },
+        { id: 13, name: 'Sprint 13', state: 'future' },
+        { id: 11, name: 'Sprint 11', state: 'closed' },
+      ]
+      return reply(200, { isLast: true, values: all.filter(s => state.split(',').includes(s.state)) })
+    }
+    if (path === '/rest/agile/1.0/board/6/configuration')
+      return reply(200, { name: 'Soporte', type: 'kanban', filter: { id: 78 }, subQuery: { query: 'fixVersion in unreleasedVersions() OR fixVersion is EMPTY' }, columnConfig: { columns: [{ name: 'Backlog', statuses: [{ id: '1' }] }] } })
+    if (path === '/rest/api/3/filter/78') return reply(200, { jql: 'project = PROJ AND labels = soporte' })
+    if (path === '/rest/agile/1.0/board')
+      return reply(200, { values: [{ id: 5, name: 'Equipo', type: 'scrum' }, { id: 6, name: 'Soporte', type: 'kanban' }] })
+    if (path === '/rest/api/3/issue/createmeta/PROJ/issuetypes/10006')
+      return reply(200, {
+        total: 2,
+        fields: [
+          { fieldId: 'summary', name: 'Resumen', required: true, schema: { type: 'string' } },
+          { fieldId: 'customfield_10050', name: 'Criterios de aceptación', required: false, schema: { type: 'any', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea' }, allowedValues: [] },
+        ],
+      })
+    if (path.startsWith('/rest/api/3/issue/createmeta/PROJ/issuetypes/')) return reply(200, { total: 0, fields: [] })
+    if (path === '/rest/api/3/issueLinkType')
+      return reply(200, { issueLinkTypes: [{ id: '1', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }] })
     return reply(404, { errorMessages: [`no stub for ${path}`] })
   })
   return reqs
@@ -167,6 +191,66 @@ test('a board shows its issues by column for the active sprint', { options: OPTI
   expect(out).toContain('## Por hacer (1)\n- [PROJ-9]')
   expect(out).toContain('## En curso (1)\n- [PROJ-7]')
   expect(reqs.every(r => r.method === 'GET')).toBe(true)
+})
+
+test('a board can show a given sprint, the backlog, or every issue, with extra JQL', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'scoped')
+  expect(await call($, 'board', { board_id: 5, sprint: '13' })).toContain('JQL: (project = PROJ) AND sprint = 13 ORDER BY Rank ASC')
+  expect(await call($, 'board', { board_id: 5, sprint: 'backlog' })).toContain('AND sprint is EMPTY AND statusCategory != Done ORDER BY')
+  expect(await call($, 'board', { board_id: 5, sprint: 'all', jql: 'type = Historia' })).toContain(
+    'JQL: (project = PROJ) AND (project = PROJ AND (type = 10006)) ORDER BY Rank ASC',
+  )
+  expect(await call($, 'board', { board_id: 5, sprint: '13; drop' })).toContain('sprint tiene que ser active, all, backlog')
+  expect(reqs.every(r => r.method === 'GET')).toBe(true)
+})
+
+test('a kanban board keeps its sub-filter and refuses a sprint', { options: OPTIONS }, async ($, on) => {
+  jiraStub(on, 'scoped')
+  const out = await call($, 'board', { board_id: 6 })
+  expect(out).toContain('JQL: (project = PROJ AND labels = soporte) AND (fixVersion in unreleasedVersions() OR fixVersion is EMPTY) ORDER BY Rank ASC')
+  expect(await call($, 'board', { board_id: 6, sprint: 'backlog' })).toContain('solo los tableros scrum tienen sprints')
+  expect(await call($, 'sprints', { board_id: 6 })).toContain('solo los tableros scrum tienen sprints')
+})
+
+test('sprints lists a scrum board by state', { options: OPTIONS }, async ($, on) => {
+  jiraStub(on, 'scoped')
+  const out = await call($, 'sprints', { board_id: 5 })
+  expect(out).toContain('# Sprints of Equipo (id 5)')
+  expect(out).toContain('- 12 · Sprint 12 · active · 2026-12-01 → 2026-12-15 · goal: Login')
+  expect(out).toContain('- 13 · Sprint 13 · future · ? → ?')
+  expect(out).not.toContain('Sprint 11')
+  expect(await call($, 'sprints', { board_id: 5, state: 'closed' })).toContain('- 11 · Sprint 11 · closed')
+  expect(await call($, 'sprints', { board_id: 5, state: 'done' })).toContain('"done" no es un estado de sprint')
+})
+
+test('project shows types, fields, statuses, boards and link types, read live', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'scoped')
+  const summary = await call($, 'project', { project: 'proj' })
+  expect(summary).toContain('- Historia (JQL: Story) = 10006')
+  expect(summary).toContain('- 6 · Soporte · kanban')
+  const fields = await call($, 'project', { project: 'PROJ', section: 'fields', issue_type: 'story' })
+  expect(fields).toContain('## Historia (JQL: Story) = 10006')
+  expect(fields).toContain('- Resumen (summary) · required · string')
+  expect(fields).toContain('- Criterios de aceptación (customfield_10050) · textarea')
+  expect(await call($, 'project', { project: 'PROJ', section: 'fields', issue_type: 'Epopeya' })).toContain('"Epopeya" no es un tipo de issue de PROJ')
+  const boards = await call($, 'project', { project: 'PROJ', section: 'boards' })
+  expect(boards).toContain('## Soporte (id 6, kanban)\nFilter 78: project = PROJ AND labels = soporte\nSub-filter: fixVersion in unreleasedVersions()')
+  expect(boards).toContain('## Equipo (id 5, scrum)')
+  expect(await call($, 'project', { project: 'PROJ', section: 'link_types' })).toContain('- Blocks (id 1): outward "blocks", inward "is blocked by"')
+  expect(await call($, 'project', { project: 'PROJ', section: 'nope' })).toContain('section tiene que ser una de')
+  // Asked twice, read once per load.
+  await call($, 'project', { project: 'PROJ', section: 'fields', issue_type: 'Historia' })
+  expect(reqs.filter(r => r.url.includes('/createmeta/PROJ/issuetypes/10006')).length).toBe(1)
+  expect(reqs.every(r => r.method === 'GET')).toBe(true)
+})
+
+test('search shows extra fields by name and refuses a field that is not an id', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'scoped')
+  const out = await call($, 'search', { jql: 'project = PROJ ORDER BY created DESC', fields: 'created, labels' })
+  expect(out).toContain('· Login falla · created: 2026-11-01T10:00:00.000-0300 · labels: login')
+  const sent = reqs.find(r => r.url.includes('/search/jql'))!
+  expect(new URL(sent.url).searchParams.get('fields')).toBe('summary,status,issuetype,assignee,priority,created,labels')
+  expect(await call($, 'search', { jql: 'project = PROJ ORDER BY created DESC', fields: 'created;drop' })).toContain('no es un id de campo')
 })
 
 test('an expired token says how to replace it', { options: OPTIONS }, async ($, on) => {
