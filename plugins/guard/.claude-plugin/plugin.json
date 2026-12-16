@@ -1,6 +1,6 @@
 {
   "name": "guard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Security hooks for Claude Code on a monitored corporate machine (Windows and macOS): blocks download, install, admin, security-change and credential-read commands (including the macOS keychain), logs every tool call, and asks before outbound actions, instruction edits or changes to the guard itself.",
   "author": {
     "name": "Santiago Javier Martinez"
@@ -11,13 +11,6 @@
       "type": "string",
       "title": "GitHub organization",
       "description": "Your company's GitHub organization. Read-only gh queries to its repositories are not treated as sending data out. Leave empty to treat every gh call as outbound",
-      "default": "",
-      "required": false
-    },
-    "validated_read_scripts": {
-      "type": "string",
-      "title": "Validated read-only scripts (optional)",
-      "description": "Absolute paths of reviewed read-only scripts, separated by commas. Running them with node is not counted as editing agent instructions, even if they live under .claude/",
       "default": "",
       "required": false
     }
