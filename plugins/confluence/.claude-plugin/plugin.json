@@ -1,6 +1,6 @@
 {
   "name": "confluence",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read-only Confluence Cloud tools for Claude: list spaces, search with CQL, read a page with its citation, walk a page tree and save citable copies inside the project, with the token kept away from the model.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",
@@ -10,20 +10,20 @@
       "type": "string",
       "title": "Confluence site",
       "description": "Your Atlassian Cloud site, e.g. https://your-site.atlassian.net",
-      "required": false
+      "required": true
     },
     "email": {
       "type": "string",
       "title": "Atlassian email",
       "description": "The email of the Atlassian account the API token belongs to",
-      "required": false
+      "required": true
     },
     "api_token": {
       "type": "string",
       "title": "Confluence API token (scoped, read-only)",
       "description": "A scoped token with only read:space:confluence, read:page:confluence, read:hierarchical-content:confluence and search:confluence: https://id.atlassian.com/manage-profile/security/api-tokens → Create API token with scopes → Confluence. A token with more permissions is refused.",
       "sensitive": true,
-      "required": false
+      "required": true
     },
     "save_folders": {
       "type": "string",

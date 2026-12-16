@@ -182,7 +182,7 @@ test('a missing issue and a bad key answer plainly', { options: OPTIONS }, async
   expect(await call($, 'issue', { key: 'not a key' })).toContain('no es una clave de Jira')
 })
 
-test('an unconfigured mod says what is missing and calls nobody', async ($, on) => {
+test('a blank configuration says what is missing and calls nobody', { options: { base_url: ' ', email: ' ', api_token: ' ' } }, async ($, on) => {
   const reqs = jiraStub(on, 'classic')
   const out = await call($, 'issue', { key: 'PROJ-7' })
   expect(out).toContain('Falta configurar el mod jira (URL de Jira, email, token de API)')
@@ -263,7 +263,7 @@ test('once configured, the row suggests jira-viewer until it is dismissed', { op
   await band.unmount()
 })
 
-test('no row while jira is not configured', async ($, on) => {
+test('no row while jira has a blank configuration', { options: { base_url: ' ', email: ' ', api_token: ' ' } }, async ($, on) => {
   offerWorld(on, { viewer: false })
   await $.prompt.submit(typed('sin configurar'))
   const band = await $.ui.mount(BAND)

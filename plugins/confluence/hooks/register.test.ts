@@ -267,7 +267,7 @@ test('an outage on the token check is reported as such', { options: OPTIONS }, a
   expect(out).not.toContain('TOKEN_TOO_BROAD')
 })
 
-test('an unconfigured mod says what is missing and calls nobody', async ($, on) => {
+test('a blank configuration says what is missing and calls nobody', { options: { base_url: ' ', email: ' ', api_token: ' ' } }, async ($, on) => {
   const w = stubs(on)
   const out = await call($, 'page', { id: '123' })
   expect(out).toContain('MISSING_CREDENTIALS')

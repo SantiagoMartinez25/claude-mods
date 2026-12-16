@@ -231,7 +231,7 @@ test('a configured token is used instead of gh', { options: { repos: A, token: '
   expect(w.reqs[0]!.headers['Authorization']).toBe('Bearer github_pat_FAKE0123456789abcdefghij')
 })
 
-test('an unconfigured mod says what is missing and calls nobody', async ($, on) => {
+test('a blank configuration says what is missing and calls nobody', { options: { repos: ' ' } }, async ($, on) => {
   const w = githubStub(on)
   expect(await call($, 'search', { query: 'x' })).toContain('No repositories are allowed yet')
   expect(w.reqs.length + w.runs.length).toBe(0)

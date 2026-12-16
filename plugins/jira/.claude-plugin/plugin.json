@@ -1,6 +1,6 @@
 {
   "name": "jira",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Read-only Jira Cloud tools for Claude: read an issue, search with JQL and see a board by column, with the token kept away from the model. Other mods read Jira through it.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",
@@ -10,20 +10,20 @@
       "type": "string",
       "title": "Jira URL",
       "description": "Your Jira Cloud site, e.g. https://your-site.atlassian.net",
-      "required": false
+      "required": true
     },
     "email": {
       "type": "string",
       "title": "Jira email",
       "description": "The email of the Jira account the API token belongs to",
-      "required": false
+      "required": true
     },
     "api_token": {
       "type": "string",
       "title": "Jira API token",
       "description": "A read-only scoped token is enough (and safest): https://id.atlassian.com/manage-profile/security/api-tokens → Create API token with scopes → Jira. A classic token also works and can do whatever your account can.",
       "sensitive": true,
-      "required": false
+      "required": true
     },
     "acceptance_field": {
       "type": "string",
