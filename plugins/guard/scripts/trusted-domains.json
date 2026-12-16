@@ -1,0 +1,18 @@
+{
+  "_readme": "Domains whose content is written only by their vendor. Reading them does not taint the session, and fetching them needs no approval. Criteria: owned by the vendor, no user-generated content (no forums, comments, open wikis or user subdomains), exact host, https only, excluded paths when a host mixes in user content. Curated by a human: the taint guard always asks before this file is edited.",
+  "reviewed_by": "Santiago Martinez",
+  "reviewed_at": "2026-11-30",
+  "domains": [
+    { "host": "developer.atlassian.com", "vendor": "Atlassian", "reason": "Jira and Confluence REST API docs", "added": "2026-11-30" },
+    { "host": "support.atlassian.com", "vendor": "Atlassian", "reason": "Official product support docs (community.atlassian.com is a separate, untrusted host)", "added": "2026-11-30" },
+    { "host": "docs.anthropic.com", "vendor": "Anthropic", "reason": "Claude and Claude Code docs", "added": "2026-11-30" },
+    { "host": "docs.claude.com", "vendor": "Anthropic", "reason": "Claude docs", "added": "2026-11-30" },
+    { "host": "code.claude.com", "vendor": "Anthropic", "reason": "Claude Code docs (hooks, settings, sandboxing)", "added": "2026-11-30" },
+    { "host": "nodejs.org", "vendor": "OpenJS Foundation", "reason": "Node.js API docs", "added": "2026-11-30" },
+    { "host": "developer.mozilla.org", "vendor": "Mozilla", "reason": "MDN JavaScript and web platform reference", "added": "2026-11-30" },
+    { "host": "docs.github.com", "vendor": "GitHub", "reason": "GitHub product docs (not repositories: github.com stays untrusted)", "added": "2026-11-30" },
+    { "host": "git-scm.com", "vendor": "Git project", "reason": "Git reference and Pro Git book", "added": "2026-11-30" },
+    { "host": "learn.microsoft.com", "vendor": "Microsoft", "reason": "PowerShell and Windows docs", "exclude_paths": ["/answers/", "/*/answers/"], "added": "2026-11-30" },
+    { "host": "developers.openai.com", "vendor": "OpenAI", "reason": "OpenAI platform and agents docs", "added": "2026-11-30" }
+  ]
+}

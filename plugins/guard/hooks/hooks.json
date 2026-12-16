@@ -1,0 +1,51 @@
+{
+  "description": "Command guard, activity log and prompt-injection taint tracking. Every PreToolUse hook blocks the action if the hook itself fails.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-guard.mjs\" guard",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit|WebFetch|WebSearch|Artifact|ArtifactComments|ArtifactData|SendMessage|PushNotification|RemoteTrigger|SendToProject|SendToProjectContext|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/taint-guard.mjs\" guard",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/claude-guard.mjs\" log",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|WebFetch|WebSearch|Read|Grep|Agent|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/taint-guard.mjs\" mark",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
