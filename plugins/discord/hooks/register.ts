@@ -53,7 +53,7 @@ type Recipient = { alias: string; id: string }
 /** A site links may point to: a host, and optionally a path prefix on it. */
 type LinkRule = { host: string; path: string }
 type Settings = { token: string; serverId: string; recipients: Recipient[]; badRecipients: string[]; linkRules: LinkRule[]; badLinkRules: string[] }
-type Bot = { id: string; name: string; server: string }
+type Bot = { id: string; name: string; server: string; flags: string }
 type Io = { fetch: Fetch; sleep: (ms: number) => Promise<void>; ask: (q: string) => Promise<string>; calls: number; budget: number }
 
 let settings: Settings = { token: '', serverId: '', recipients: [], badRecipients: [], linkRules: [], badLinkRules: [] }
@@ -235,11 +235,17 @@ async function vet(io: Io): Promise<Bot> {
     const app = await request(io, 'GET', '/applications/@me')
     if (app.bot_public !== false)
       throw new DcError('PUBLIC_BOT', 'The bot is public: anyone could add it to a server.', 'Ask the user to turn off Public Bot in the Developer Portal (Bot tab), then call check again.')
-    const flags = typeof app.flags === 'number' ? app.flags : 0
-    if (flags & PRIVILEGED_INTENTS)
-      throw new DcError('PRIVILEGED_INTENTS', 'The bot has privileged intents turned on (presence, server members or message content), which a send-only bot does not need.', 'Ask the user to turn them off in the Developer Portal (Bot tab), then call check again.')
+    // `flags` is the legacy 31-bit field; `flags_new` is a string with every
+    // bit. Read both, and refuse when neither is there: unknown is not "none".
+    const legacy = typeof app.flags === 'number' && Number.isSafeInteger(app.flags) ? BigInt(app.flags) : undefined
+    const full = typeof app.flags_new === 'string' && /^\d{1,40}$/.test(app.flags_new) ? BigInt(app.flags_new) : undefined
+    if (legacy === undefined && full === undefined)
+      throw new DcError('INTENTS_UNKNOWN', 'Discord did not say which intents the bot has (no application flags in its answer), so the mod cannot confirm that none are privileged.', 'Tell the user; do not retry. The mod refuses to send until Discord reports the flags.')
+    const flags = (legacy ?? 0n) | (full ?? 0n)
+    if (flags & BigInt(PRIVILEGED_INTENTS))
+      throw new DcError('PRIVILEGED_INTENTS', `The bot has privileged intents turned on (presence, server members or message content), which a send-only bot does not need (application flags ${flags}).`, 'Ask the user to turn them off in the Developer Portal (Bot tab), then call check again.')
     const guild = await request(io, 'GET', `/guilds/${settings.serverId}`)
-    return { id: String(me.id ?? ''), name: String(me.global_name ?? me.username ?? 'the bot').slice(0, 80), server: String(guild.name ?? settings.serverId).slice(0, 100) }
+    return { id: String(me.id ?? ''), name: String(me.global_name ?? me.username ?? 'the bot').slice(0, 80), server: String(guild.name ?? settings.serverId).slice(0, 100), flags: `flags ${legacy ?? 'absent'}, flags_new ${full ?? 'absent'}` }
   })()
   try {
     return await vetted
@@ -368,7 +374,7 @@ const KEYS: Record<string, string[]> = { check: [], send_dm: ['to', 'text'] }
 async function runCheck(io: Io): Promise<string> {
   const bot = await vet(io)
   const lines = [
-    `Bot: ${bot.name} (${bot.id}), a bot account, private (Public Bot off), no privileged intents, in the server ${bot.server}. Recipients must be members of that server.`,
+    `Bot: ${bot.name} (${bot.id}), a bot account, private (Public Bot off), no privileged intents (application ${bot.flags}), in the server ${bot.server}. Recipients must be members of that server.`,
     settings.recipients.length ? `Recipients you may name: ${settings.recipients.map(r => r.alias).join(', ')}.` : `No recipients allowed yet: ask the user to add alias=ID pairs with ${CONFIGURE}.`,
   ]
   if (settings.badRecipients.length) lines.push(`Ignored recipient entries (not alias=ID with a numeric ID, or a repeated alias): ${settings.badRecipients.join('; ')}.`)

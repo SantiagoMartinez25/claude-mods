@@ -214,6 +214,28 @@ test('privileged intents are refused', { options: OPTIONS }, async ($, on) => {
   expect(await call($, 'check')).toContain('PRIVILEGED_INTENTS')
 })
 
+test('the limited message content intent (bot page toggle) is refused', { options: OPTIONS }, async ($, on) => {
+  stubs(on, { app: { bot_public: false, flags: 1 << 19 } })
+  expect(await call($, 'check')).toContain('PRIVILEGED_INTENTS')
+})
+
+test('an intent reported only in flags_new is refused', { options: OPTIONS }, async ($, on) => {
+  stubs(on, { app: { bot_public: false, flags: 0, flags_new: String(1 << 19) } })
+  expect(await call($, 'check')).toContain('PRIVILEGED_INTENTS')
+})
+
+test('missing application flags refuse the bot and send nothing', { options: OPTIONS }, async ($, on) => {
+  const w = stubs(on, { app: { bot_public: false } })
+  expect(await call($, 'check')).toContain('INTENTS_UNKNOWN')
+  expect(await call($, 'send_dm', { to: 'juan', text: 'hola' })).toContain('INTENTS_UNKNOWN')
+  expect(messagePosts(w).length).toBe(0)
+})
+
+test('check shows the application flags it read', { options: OPTIONS }, async ($, on) => {
+  stubs(on, { app: { bot_public: false, flags: 0, flags_new: '0' } })
+  expect(await call($, 'check')).toContain('application flags 0, flags_new 0')
+})
+
 test('a failed message post is never repeated', { options: OPTIONS }, async ($, on) => {
   const w = stubs(on, { post: [502, 200] })
   expect(await call($, 'send_dm', { to: 'juan', text: 'hola' })).toContain('DELIVERY_UNKNOWN')

@@ -1,6 +1,6 @@
 {
   "name": "discord",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Send-only Discord tool for Claude: a DM from your own private bot to an allowlisted recipient, each message screened for links and secrets and confirmed by you, with the token kept away from the model.",
   "author": { "name": "Santiago Javier Martinez" },
   "license": "MIT",
