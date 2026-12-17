@@ -79,6 +79,15 @@ test('check verifies a private bot in the server and lists aliases, sending noth
   expect(w.reqs.every(r => r.headers['Authorization'] === `Bot ${TOKEN}` && r.headers['User-Agent']!.startsWith('DiscordBot ('))).toBe(true)
 })
 
+test('calls from a subagent carry agentId and still work', { options: OPTIONS }, async ($, on) => {
+  const w = stubs(on)
+  const out = await call($, 'check', { agentId: 'a1b2c3d4' })
+  expect(out).not.toContain('INVALID_PARAM')
+  expect(out).toContain('in the server Equipo')
+  expect(await call($, 'check', { agentId: 'a1b2c3d4', extra: 1 })).toContain('INVALID_PARAM')
+  expect(posts(w).length).toBe(0)
+})
+
 test('send_dm checks membership, asks with the whole text, and posts with previews and mentions off', { options: OPTIONS }, async ($, on) => {
   const w = stubs(on)
   const text = 'Hola Juan, ¿mañana a las 10 revisamos la HU de pagos? @everyone'

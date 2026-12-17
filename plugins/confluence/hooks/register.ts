@@ -912,7 +912,7 @@ export const TOOLS = [
   },
 ]
 
-const ENGINE_KEYS = new Set(['tool', 'tool_use_id'])
+const ENGINE_KEYS = new Set(['tool', 'tool_use_id', 'agentId'])
 
 type Outcome = { ok: true; text: string } | { ok: false; error: CfError }
 

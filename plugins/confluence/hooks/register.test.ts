@@ -158,6 +158,15 @@ test('check confirms the four read scopes and the negative test', { options: OPT
   expect(out).toContain('search:confluence')
 })
 
+test('calls from a subagent carry agentId and still work', { options: OPTIONS }, async ($, on) => {
+  stubs(on)
+  const agentId = 'a1b2c3d4'
+  expect(await call($, 'check', { agentId })).toContain('read-only')
+  expect(await call($, 'page', { agentId, id: '123' })).not.toContain('INVALID_PARAM')
+  expect(await call($, 'search', { agentId, cql: 'space = DOCS AND type = page' })).not.toContain('INVALID_PARAM')
+  expect(await call($, 'page', { agentId, id: '123', save: 'x' })).toContain('INVALID_PARAM')
+})
+
 test('search hides secrets in excerpts', { options: OPTIONS }, async ($, on) => {
   stubs(on)
   const out = await call($, 'search', { cql: 'space = DOCS AND type = page' })

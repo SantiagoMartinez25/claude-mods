@@ -272,6 +272,34 @@ test('unknown parameters are refused', { options: OPTIONS }, async ($, on) => {
   expect(w.reqs.length).toBe(0)
 })
 
+// --- v0.2.2 -------------------------------------------------------------------
+
+test('calls from a subagent carry agentId and still work', { options: OPTIONS }, async ($, on) => {
+  githubStub(on)
+  const agentId = 'a1b2c3d4'
+  const answers = [
+    await call($, 'repo', { agentId, repo: A }),
+    await call($, 'list', { agentId, repo: A }),
+    await call($, 'search', { agentId, query: 'OrderService', repo: A }),
+    await call($, 'read', { agentId, repo: A, path: 'app/Services/OrderService.php' }),
+  ]
+  for (const out of answers) {
+    expect(out).not.toContain('"ok":false')
+    expect(out).toContain(A)
+  }
+  // agentId is not a way around the check: other unknown keys are still refused.
+  expect(await call($, 'read', { agentId, repo: A, path: 'big.php', method: 'DELETE' })).toContain('Unknown parameter(s): method')
+})
+
+test('an organization alone is named as the reason nothing is configured', { options: { repos: 'acme', gh_user: 'me' } }, async ($, on) => {
+  const w = githubStub(on)
+  const out = await call($, 'search', { query: 'x' })
+  expect(out).toContain('NOT_CONFIGURED')
+  expect(out).toContain('each must be owner/name')
+  expect(out).toContain('acme')
+  expect(w.reqs.length + w.runs.length).toBe(0)
+})
+
 test('each tool call makes 3 requests at most, read and list included', { options: OPTIONS }, async ($, on) => {
   const w = githubStub(on)
   await call($, 'read', { repo: A, path: 'big.php' })

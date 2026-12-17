@@ -431,7 +431,7 @@ async function runSend(io: Io, input: Record<string, unknown>, info: SendInfo): 
   return `Sent to ${who.alias} at ${String(message.timestamp ?? new Date().toISOString())} (message ${info.messageId}). Messages this session: ${sends} of ${MAX_SENDS_PER_SESSION}.`
 }
 
-const ENGINE_KEYS = new Set(['tool', 'tool_use_id'])
+const ENGINE_KEYS = new Set(['tool', 'tool_use_id', 'agentId'])
 
 type Outcome = { ok: true; text: string } | { ok: false; error: DcError }
 

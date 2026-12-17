@@ -34,9 +34,9 @@ const SHORT_SHA = 12
 type Fetch = (url: string, init?: HttpInit) => Promise<HttpResponse>
 type Run = EngineInterface['process']['run']
 type Io = { fetch: Fetch; run: Run; calls: number }
-type Settings = { repos: string[]; ghUser: string; token: string; extraBlocked: RegExp[] }
+type Settings = { repos: string[]; invalidRepos: string[]; ghUser: string; token: string; extraBlocked: RegExp[] }
 
-let settings: Settings = { repos: [], ghUser: '', token: '', extraBlocked: [] }
+let settings: Settings = { repos: [], invalidRepos: [], ghUser: '', token: '', extraBlocked: [] }
 let token: Promise<string> | undefined
 // The credential in use, kept only to scrub it from answers.
 let knownToken = ''
@@ -77,6 +77,7 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
       .filter(Boolean)
   return {
     repos: list('repos').filter(r => REPO_RE.test(r)),
+    invalidRepos: list('repos').filter(r => !REPO_RE.test(r)),
     ghUser: s('gh_user'),
     token: s('token'),
     extraBlocked: list('extra_blocked').map(globToRegExp),
@@ -85,10 +86,19 @@ export function readSettings(options: Readonly<Record<string, unknown>>): Settin
 
 // --- Input checks ------------------------------------------------------------
 
+/** No usable repository: say so, and name the entries that were dropped for not being owner/name. */
+function notConfigured(): GhError {
+  const bad = settings.invalidRepos
+  const why = bad.length
+    ? ` These entries were ignored because each must be owner/name, not an organization or a URL: ${bad.join(', ')}.`
+    : ''
+  return new GhError('NOT_CONFIGURED', `No repositories are allowed yet.${why} Set "repos" with ${CONFIGURE}, e.g. my-org/backend, my-org/frontend`)
+}
+
 /** The allowlisted spelling of a repo the model named, or an error. A bare name works when it is unique. */
 export function allowedRepo(raw: unknown): string {
   if (!settings.repos.length)
-    throw new GhError("NOT_CONFIGURED", `No repositories are allowed yet: set "repos" with ${CONFIGURE}`)
+    throw notConfigured()
   const name = String(raw ?? '').trim()
   if (!name) {
     if (settings.repos.length === 1) return settings.repos[0]!
@@ -412,7 +422,7 @@ async function toolSearch(io: Io, input: Record<string, unknown>): Promise<strin
   if (!query) throw new GhError("INVALID_PARAM", 'Say what to search for (query).')
   if (query.length > 200) throw new GhError("INVALID_PARAM", 'The query is too long (200 characters at most).')
   if (QUALIFIER.test(query)) throw new GhError("INVALID_PARAM", 'Do not put repo:, org:, user: or similar in the query: use the repo, path and extension fields.')
-  if (!settings.repos.length) throw new GhError("NOT_CONFIGURED", `No repositories are allowed yet: set "repos" with ${CONFIGURE}`)
+  if (!settings.repos.length) throw notConfigured()
   const repos = input['repo'] ? [allowedRepo(input['repo'])] : settings.repos
   const limit = clamp(input['limit'], 1, MAX_SEARCH, 10)
   const parts = [query, ...repos.map(r => `repo:${r}`)]
@@ -527,7 +537,7 @@ const RUNNERS: Record<string, (io: Io, input: Record<string, unknown>) => Promis
 
 const KEYS: Record<string, string[]> = Object.fromEntries(TOOLS.map(t => [t.name, Object.keys(t.inputSchema.properties)]))
 // What the engine adds to a tool call's input, besides the model's arguments.
-const ENGINE_KEYS = new Set(['tool', 'tool_use_id'])
+const ENGINE_KEYS = new Set(['tool', 'tool_use_id', 'agentId'])
 
 type Outcome = { ok: true; text: string } | { ok: false; error: GhError }
 
