@@ -1,7 +1,7 @@
 {
   "name": "guard",
-  "version": "0.2.1",
-  "description": "Security hooks for Claude Code on a monitored corporate machine (Windows and macOS): blocks download, install, admin, security-change and credential-read commands (including the macOS keychain), logs every tool call, and asks before outbound actions, instruction edits or changes to the guard itself.",
+  "version": "0.3.0",
+  "description": "Security hooks for Claude Code on a monitored corporate machine (Windows and macOS): keeps tool calls from looking like an attack to an EDR (invisible and bidi characters, obfuscation), blocks download, install, admin, security-change and credential-read commands (including the macOS keychain), logs every tool call, and asks before outbound actions, instruction edits or changes to the guard itself.",
   "author": {
     "name": "Santiago Javier Martinez"
   },
