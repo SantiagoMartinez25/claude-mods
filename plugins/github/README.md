@@ -40,6 +40,10 @@ Installing with `/plugin install` inside a Claude Code session asks for these op
 - **GitHub CLI (`gh_user`).** The mod runs `gh auth token --user <gh_user>` and keeps the token in memory. Nothing else to create. The `gh` token usually has the `repo` scope, which can write wherever your account can; the mod still sends GET requests alone, to the allowed repositories alone.
 - **Fine-grained token (`token`).** The least-privilege option: https://github.com/settings/personal-access-tokens/new → resource owner = the repositories' owner, *Only select repositories*, permissions **Contents: Read-only** and **Metadata: Read-only**. An organization may require an admin to approve it.
 
+## No history
+
+The mod reads code as it is at one commit. It does not list commits, show blame, or read pull requests, issues or reviews, so it cannot say when a line changed or whether a change was reverted. To compare two known points, read the same file with `ref` set to each branch, tag or commit.
+
 ## Limits of GitHub's code search
 
 `search` uses GitHub's REST code search: it searches the default branch only, is not a regex search, and allows 10 searches per minute. Read a file to confirm lines at a commit.
