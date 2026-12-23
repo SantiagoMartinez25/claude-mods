@@ -318,6 +318,26 @@ function decodeEntities(s: string): string {
   })
 }
 
+// One <ac:link> element, already bounded by its own </ac:link>, so a match can
+// never run into the next link. Mentions become a visible marker; the name is
+// not resolved, because the token has no permission to read users (on purpose).
+function acLinkToText(attrs: string, inner: string): string {
+  const attr = (name: string, src: string) => new RegExp(`${name}="([^"]*)"`).exec(src)?.[1]
+  const body = inner
+    .replace(/<ri:[^>]*>/g, '')
+    .replace(/<[^>]+>/g, '')
+    .trim()
+  if (/<ri:user\b/.test(inner)) return '[@mención]'
+  const title = attr('ri:content-title', inner)
+  if (title && /<ri:(page|blog-post)\b/.test(inner)) return `[[${title}]]`
+  if (body) return body
+  const file = attr('ri:filename', inner)
+  if (file) return `[${file}]`
+  const anchor = attr('ac:anchor', attrs)
+  if (anchor) return `#${anchor}`
+  return ''
+}
+
 export function storageToText(xhtml: unknown): string {
   let s = String(xhtml ?? '')
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -326,7 +346,9 @@ export function storageToText(xhtml: unknown): string {
     /<ac:structured-macro[^>]*ac:name="code"[^>]*>[\s\S]*?<ac:plain-text-body>([\s\S]*?)<\/ac:plain-text-body>[\s\S]*?<\/ac:structured-macro>/g,
     (_, body: string) => `\n\`\`\`\n${body}\n\`\`\`\n`,
   )
-  s = s.replace(/<ac:link[^>]*>[\s\S]*?<ri:page[^>]*ri:content-title="([^"]*)"[^>]*\/?>[\s\S]*?<\/ac:link>/g, (_, t: string) => `[[${t}]]`)
+  s = s.replace(/<ac:link\b([^>]*?)(?:\/>|>((?:(?!<\/ac:link>)[\s\S])*?)<\/ac:link>)/g, (_, attrs: string, inner = '') =>
+    acLinkToText(attrs, inner),
+  )
   s = s.replace(/<ac:image[\s\S]*?<\/ac:image>/g, '[image]')
   // Links survive only with https://; any other scheme keeps just the text.
   s = s.replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, text: string) =>

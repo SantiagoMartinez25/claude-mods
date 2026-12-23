@@ -28,6 +28,23 @@ const PAGE = {
   _links: { webui: '/spaces/DOCS/pages/123' },
 }
 
+// A mention and a page link in consecutive table rows: the page-link pattern
+// once started at the mention and swallowed everything up to the next <ri:page>.
+const LINKS_BODY = [
+  '<table><tbody>',
+  '<tr><th>Responsable</th><td><ac:link><ri:user ri:account-id="5f0000000000000000000001" /></ac:link></td></tr>',
+  '<tr><th>Documento general</th><td><ac:link><ri:page ri:content-title="PRD-DEF-006 Filtros anidados" /></ac:link></td></tr>',
+  '<tr><th>Estado</th><td>Borrador</td></tr>',
+  '</tbody></table>',
+  '<p>Revisa <ac:link><ri:user ri:account-id="5f0000000000000000000002" /></ac:link> el ',
+  '<ac:link><ri:attachment ri:filename="flujo.png" /></ac:link>, la ',
+  '<ac:link ac:anchor="alcance"><ac:plain-text-link-body><![CDATA[sección Alcance]]></ac:plain-text-link-body></ac:link>, ',
+  'el <ac:link ac:anchor="riesgos" /> y ',
+  '<ac:link><ri:page ri:content-title="PRD-DEF-001 Glosario" /><ac:plain-text-link-body><![CDATA[el glosario]]></ac:plain-text-link-body></ac:link>.</p>',
+].join('')
+
+const LINKS_PAGE = { ...PAGE, id: '124', title: 'PRD-DEF-016', body: { storage: { value: LINKS_BODY } }, _links: { webui: '/spaces/DOCS/pages/124' } }
+
 type Req = { url: string; method: string; headers: Record<string, string> }
 type Node = { kind: 'dir' | 'file'; isLink?: boolean; realPath?: string; text?: string }
 type World = { reqs: Req[]; files: Record<string, string>; audit: string[] }
@@ -92,6 +109,7 @@ function stubs(on: any, opts: { audit?: number; next?: string } = {}): World {
     const path = url.slice(GW.length).split('?')[0]
     if (path === '/wiki/rest/api/audit') return reply(opts.audit ?? 401, { message: 'scope does not match' })
     if (path === '/wiki/api/v2/pages/123') return reply(200, PAGE)
+    if (path === '/wiki/api/v2/pages/124') return reply(200, LINKS_PAGE)
     if (path === '/wiki/api/v2/pages') return reply(200, { results: [{ id: '123' }] })
     if (path === '/wiki/api/v2/spaces' && !url.includes('keys=')) return reply(200, { results: [{ id: '9', key: 'DOCS', name: 'Docs', type: 'global' }] })
     if (path === '/wiki/api/v2/spaces/9') return reply(200, { id: '9', key: 'DOCS', name: 'Docs' })
@@ -141,6 +159,17 @@ test('page reads with a citation, marks the text as data and hides secrets', { o
   expect(onlyGet(w)).toBe(true)
   expect(authOnlyToGateway(w)).toBe(true)
   expect(w.reqs.some(r => r.url.includes('/wiki/rest/api/audit'))).toBe(true)
+})
+
+test('each <ac:link> converts on its own: mentions, page links, attachments and anchors', { options: OPTIONS }, async ($, on) => {
+  stubs(on)
+  const out = await call($, 'page', { id: '124' })
+  expect(out).toContain('| Responsable | [@mención] |')
+  expect(out).toContain('| Documento general | [[PRD-DEF-006 Filtros anidados]] |')
+  expect(out).toContain('| Estado | Borrador |')
+  expect(out).toContain('Revisa [@mención] el [flujo.png], la sección Alcance, el #riesgos y [[PRD-DEF-001 Glosario]].')
+  expect(out).not.toContain('account-id')
+  expect(out).not.toContain('5f00000000')
 })
 
 test('a token that reaches the admin audit endpoint is refused before any read', { options: OPTIONS }, async ($, on) => {
