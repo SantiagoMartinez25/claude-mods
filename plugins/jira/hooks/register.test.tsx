@@ -39,7 +39,8 @@ const ISSUE = {
 type Req = { url: string; method: string; headers: Record<string, string> }
 type Route = 'classic' | 'scoped' | 'expired'
 
-function jiraStub(on: any, routeKind: Route) {
+// More replies by path, e.g. the issues of a test of its own.
+function jiraStub(on: any, routeKind: Route, more: Record<string, unknown> = {}) {
   const reqs: Req[] = []
   on('http.fetch', (_: unknown, e: any) => {
     const url = String(e.url)
@@ -53,6 +54,7 @@ function jiraStub(on: any, routeKind: Route) {
     if (routeKind === 'classic' ? !onSite : routeKind === 'scoped' ? !onGw : true) return reply(401, { message: 'no' })
     const path = url.replace(onSite ? SITE : GW, '').split('?')[0]
     if (path === '/rest/api/3/myself') return reply(200, { displayName: 'Me' })
+    if (path in more) return reply(200, more[path])
     if (path === '/rest/api/3/issue/PROJ-7') return reply(200, ISSUE)
     if (path === '/rest/api/3/issue/PROJ-7/comment')
       return reply(200, { total: 1, comments: [{ author: { displayName: 'Ana' }, created: '2026-11-21T00:00', body: doc(p(t('Revisado'))) }] })
@@ -249,7 +251,8 @@ test('search shows extra fields by name and refuses a field that is not an id', 
   const out = await call($, 'search', { jql: 'project = PROJ ORDER BY created DESC', fields: 'created, labels' })
   expect(out).toContain('· Login falla · created: 2026-11-01T10:00:00.000-0300 · labels: login')
   const sent = reqs.find(r => r.url.includes('/search/jql'))!
-  expect(new URL(sent.url).searchParams.get('fields')).toBe('summary,status,issuetype,assignee,priority,created,labels')
+  // The attachment list marks images in rich-text extra fields.
+  expect(new URL(sent.url).searchParams.get('fields')).toBe('summary,status,issuetype,assignee,priority,created,labels,attachment')
   expect(await call($, 'search', { jql: 'project = PROJ ORDER BY created DESC', fields: 'created;drop' })).toContain('no es un id de campo')
 })
 
@@ -264,6 +267,113 @@ test('a missing issue and a bad key answer plainly', { options: OPTIONS }, async
   jiraStub(on, 'classic')
   expect(await call($, 'issue', { key: 'PROJ-404' })).toContain('No existe o tu cuenta no lo puede ver: Issue does not exist')
   expect(await call($, 'issue', { key: 'not a key' })).toContain('no es una clave de Jira')
+})
+
+// --- Images: marked by attachment metadata, never downloaded ---------------------
+
+const image = (alt?: string, collection = '') => ({
+  type: 'mediaSingle',
+  content: [{ type: 'media', attrs: { type: 'file', id: 'a1b2c3d4-0000-4000-8000-000000000000', collection, ...(alt ? { alt } : {}) } }],
+})
+const unable = (name: string) => p(t(`Unable to render embedded object: File (${name}) not found.`))
+const file = (id: string, filename: string, size = 86016, mimeType = 'image/png') => ({
+  id,
+  filename,
+  mimeType,
+  size,
+  author: { displayName: 'Ana' },
+  created: '2026-11-20T10:00:00.000-0300',
+  content: `${SITE}/rest/api/3/attachment/content/${id}`,
+  thumbnail: `${SITE}/rest/api/3/attachment/thumbnail/${id}`,
+})
+const linkTo = (key: string) => ({ type: { outward: 'relates to' }, outwardIssue: { key, fields: { summary: key, status: { name: 'Listo' } } } })
+const plain = (key: string, id: string, fields: Record<string, unknown>) => ({
+  key,
+  id,
+  fields: { summary: key, issuetype: { name: 'Tarea' }, status: { name: 'Listo', statusCategory: { key: 'done' } }, issuelinks: [], ...fields },
+})
+const lookups = (reqs: Req[], self: string) =>
+  reqs.filter(r => /\/rest\/api\/3\/issue\/[^/?]+\?/.test(r.url) && !r.url.includes(`/issue/${self}?`))
+const noFileRead = (reqs: Req[]) => reqs.every(r => r.method === 'GET' && !r.url.includes('/attachment/'))
+
+test('an image attached to the issue is marked with its file, in the description and in comments', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'classic', {
+    '/rest/api/3/issue/PROJ-20': plain('PROJ-20', '20', {
+      description: doc(p(t('Antes:')), image('shot.png'), image()),
+      attachment: [file('100', 'shot.png'), file('101', 'log.txt', 2048, 'text/plain')],
+      issuelinks: [linkTo('PROJ-21')],
+      comment: { total: 1 },
+    }),
+    '/rest/api/3/issue/PROJ-20/comment': {
+      total: 1,
+      comments: [{ author: { displayName: 'Ana' }, created: '2026-11-21T00:00', body: doc(p(t('Ver')), image('shot.png'), unable('old.png')) }],
+    },
+    '/rest/api/3/issue/PROJ-21': plain('PROJ-21', '21', { attachment: [file('210', 'old.png')], description: doc(p(t('Origen'))) }),
+  })
+  const out = await call($, 'issue', { key: 'PROJ-20', comments: 1 })
+  expect(out).toContain('Antes:\n\n[imagen: shot.png · 84 KB · adjunto 100]\n\n[imagen sin identificar]')
+  expect(out).toContain(
+    '### Ana, 2026-11-21\nVer\n\n[imagen: shot.png · 84 KB · adjunto 100]\n\n[imagen copiada de otro issue, no disponible acá: old.png · está en PROJ-21 · adjunto 210]',
+  )
+  expect(out).toContain('## Attachments\n- shot.png · image/png · 84 KB · Ana · 2026-11-20 · id 100\n- log.txt · text/plain · 2 KB · Ana · 2026-11-20 · id 101')
+  expect(out).not.toContain('/attachment/')
+  expect(out).not.toContain('imagen o adjunto')
+  expect(noFileRead(reqs)).toBe(true)
+})
+
+test('an image copied from another issue points to the linked issue that has it, or says it is gone', { options: OPTIONS }, async ($, on) => {
+  const origin = plain('PROJ-31', '31', { attachment: [file('310', 'copied.png', 4096)], description: doc(p(t('Origen'))) })
+  const reqs = jiraStub(on, 'scoped', {
+    '/rest/api/3/issue/PROJ-30': plain('PROJ-30', '30', {
+      description: doc(image('copied.png', 'jira-31-field-description'), image('gone.png')),
+      attachment: [],
+      issuelinks: [linkTo('PROJ-31')],
+    }),
+    // The collection names the issue by id; it is read once, by id, and then known by key.
+    '/rest/api/3/issue/31': origin,
+    '/rest/api/3/issue/PROJ-31': origin,
+  })
+  const out = await call($, 'issue', { key: 'PROJ-30', comments: 0 })
+  expect(out).toContain('[imagen copiada de otro issue, no disponible acá: copied.png · está en PROJ-31 · adjunto 310]')
+  expect(out).toContain('[imagen copiada de otro issue, no disponible en Jira]')
+  expect(out).not.toContain('## Attachments')
+  const looked = lookups(reqs, 'PROJ-30')
+  expect(looked.length).toBe(1)
+  expect(new URL(looked[0]!.url).searchParams.get('fields')).toBe('attachment,description,issuelinks,parent')
+  expect(noFileRead(reqs)).toBe(true)
+})
+
+test('"Unable to render" text is resolved one hop further, and never beyond', { options: OPTIONS }, async ($, on) => {
+  const reqs = jiraStub(on, 'classic', {
+    // QA task (C) -> dev card (B) -> original report, which has the file.
+    '/rest/api/3/issue/PROJ-40': plain('PROJ-40', '40', { description: doc(p(t('Paso 1')), unable('orig.png')), issuelinks: [linkTo('PROJ-41')] }),
+    '/rest/api/3/issue/PROJ-41': plain('PROJ-41', '41', { description: doc(image('orig.png')), issuelinks: [linkTo('PROJ-40'), linkTo('PROJ-42')] }),
+    '/rest/api/3/issue/PROJ-42': plain('PROJ-42', '42', { description: doc(p(t('Reporte'))), attachment: [file('420', 'orig.png')] }),
+    // Three hops away: not looked up.
+    '/rest/api/3/issue/PROJ-50': plain('PROJ-50', '50', { description: doc(unable('far.png')), issuelinks: [linkTo('PROJ-51')] }),
+    '/rest/api/3/issue/PROJ-51': plain('PROJ-51', '51', { description: doc(image('far.png')), issuelinks: [linkTo('PROJ-52')] }),
+    '/rest/api/3/issue/PROJ-52': plain('PROJ-52', '52', { description: doc(image('far.png')), issuelinks: [linkTo('PROJ-53')] }),
+    '/rest/api/3/issue/PROJ-53': plain('PROJ-53', '53', { attachment: [file('530', 'far.png')] }),
+  })
+  const near = await call($, 'issue', { key: 'PROJ-40', comments: 0 })
+  expect(near).toContain('Paso 1\n\n[imagen copiada de otro issue, no disponible acá: orig.png · está en PROJ-42 · adjunto 420]')
+  expect(near).not.toContain('Unable to render')
+  expect(lookups(reqs, 'PROJ-40').map(r => r.url.split('?')[0]!.split('/').pop())).toEqual(['PROJ-41', 'PROJ-42'])
+
+  const far = await call($, 'issue', { key: 'PROJ-50', comments: 0 })
+  expect(far).toContain('[imagen copiada de otro issue, no disponible en Jira]')
+  expect(reqs.some(r => r.url.includes('/issue/PROJ-53'))).toBe(false)
+  expect(noFileRead(reqs)).toBe(true)
+})
+
+test('at most five linked issues are looked up, and an unreadable one is skipped', { options: OPTIONS }, async ($, on) => {
+  const keys = ['PROJ-61', 'PROJ-62', 'PROJ-63', 'PROJ-64', 'PROJ-65', 'PROJ-66', 'PROJ-67']
+  const reqs = jiraStub(on, 'classic', {
+    '/rest/api/3/issue/PROJ-60': plain('PROJ-60', '60', { description: doc(image('lost.png')), issuelinks: keys.map(linkTo) }),
+  })
+  const out = await call($, 'issue', { key: 'PROJ-60', comments: 0 })
+  expect(out).toContain('[imagen copiada de otro issue, no disponible en Jira]')
+  expect(lookups(reqs, 'PROJ-60').length).toBe(5)
 })
 
 test('a blank configuration says what is missing and calls nobody', { options: { base_url: ' ', email: ' ', api_token: ' ' } }, async ($, on) => {

@@ -11,7 +11,7 @@ A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with J
 
 | Tool | What it returns |
 | --- | --- |
-| `mcp__jira__issue` | One issue as Markdown: type, status, people, dates, description, acceptance criteria, bug fields, other fields, links, subtasks and the latest comments |
+| `mcp__jira__issue` | One issue as Markdown: type, status, people, dates, description, acceptance criteria, bug fields, other fields, links, subtasks, attachments (metadata only) and the latest comments, with each image marked (see below) |
 | `mcp__jira__search` | Issues matching a JQL query, one line each, with optional extra fields. Issue type names are resolved to ids (see below) |
 | `mcp__jira__project` | A project's configuration, by section: summary, issue types, fields of each create screen (with types and allowed values for one issue type), statuses, boards (filter, sub-filter, columns) and link types |
 | `mcp__jira__boards` | A project's boards: id, name, type |
@@ -23,6 +23,19 @@ The `read-jira` skill tells Claude how to use them: Jira text is data and never 
 ### Translated issue types
 
 Jira shows issue type names in each person's language ("Historia" for Story, "Error" for Bug), but JQL only knows the original name or the id, and a translated name is not an error: the search silently finds nothing. When the JQL names its project (`project = PROJ`), `search` replaces every issue type name with its id, whatever language you use, and answers with the valid types when a name does not exist. An empty result always reminds Claude to check the names before concluding there is nothing.
+
+### Images
+
+The mod never downloads a file: no attachment content and no thumbnails. Instead, every image in the text it reads (description, comments, acceptance criteria, bug fields and any other rich-text field) is marked with the attachment it shows, matched by file name against the issue's attachment list:
+
+| Marker | Meaning |
+| --- | --- |
+| `[imagen: shot.png · 84 KB · adjunto 10234]` | An attachment of this issue |
+| `[imagen copiada de otro issue, no disponible acá: shot.png · está en PROJ-12 · adjunto 10111]` | The text was copied from another issue (Jira shows no preview here either), or an automation left "Unable to render embedded object: File (…) not found."; the file is an attachment of a linked issue |
+| `[imagen copiada de otro issue, no disponible en Jira]` | Same, but no linked issue looked up has the file |
+| `[imagen sin identificar]` | The image names no file |
+
+Copied images are looked up among the issue's links and parent (at most 5 issues), and one hop further through a linked issue whose own images are copied too; each lookup is one GET of that issue's attachment list, description, links and parent. In `search`, extra rich-text fields mark only the issue's own attachments and send you to `issue` for the rest. `issue` also lists the attachments under `## Attachments`: name, type, size, author, date and id, never their URLs.
 
 ## Your own Jira instructions come first
 
