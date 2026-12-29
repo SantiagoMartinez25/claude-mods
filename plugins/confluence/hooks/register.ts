@@ -74,6 +74,8 @@ class CfError extends Error {
     message: string,
     readonly hint = '',
     readonly retryAfterMs?: number,
+    /** For BLOCKED_URL: the refused origin and path, never the query. */
+    readonly blocked?: string,
   ) {
     super(message)
   }
@@ -130,12 +132,27 @@ function requireSettings(): void {
 
 // --- HTTP ----------------------------------------------------------------------
 
+/** The URL up to its query or fragment, as written (before any normalization). */
+const pathPart = (url: string) => url.split(/[?#]/, 1)[0]!
+
+/** Origin and path of a refused URL, for the error and the audit log: never the query or credentials. */
+function refusedAt(url: string): string {
+  try {
+    const u = new URL(url)
+    return `${u.origin}${u.pathname}`.slice(0, 300)
+  } catch {
+    return pathPart(url).replace(/\/\/[^/@]*@/, '//').slice(0, 300)
+  }
+}
+
 /** Only the gateway for this cloud (authenticated) and the site's tenant_info (not) are ever called. */
 function allowed(url: string, isAuthed: boolean, apiBase: string | undefined): boolean {
   if (!isAuthed) return url === `${settings.site}/_edge/tenant_info`
   // Encoded dots, slashes and backslashes could step out of /wiki/ once the
-  // URL is normalized, so they are refused outright.
-  if (apiBase === undefined || /%2e|%2f|%5c|\\/i.test(url)) return false
+  // path is normalized, so they are refused outright in the path. The query
+  // is left alone: it cannot change the path, and an encoded CQL carries them
+  // (a phrase in escaped quotes is %5C%22, a slash is %2F).
+  if (apiBase === undefined || /%2e|%2f|%5c|\\/i.test(pathPart(url))) return false
   let u: URL
   try {
     u = new URL(url)
@@ -169,7 +186,13 @@ function upstreamMessage(text: string, status: number): string {
 async function get(io: Io, url: string, opts: { isAuthed?: boolean; apiBase?: string; isProbe?: boolean } = {}): Promise<HttpResponse> {
   const isAuthed = opts.isAuthed ?? true
   if (!allowed(url, isAuthed, opts.apiBase))
-    throw new CfError('BLOCKED_URL', 'Refused a request outside the Atlassian gateway for the configured site.', 'This is a bug in the mod: report it, do not retry.')
+    throw new CfError(
+      'BLOCKED_URL',
+      `Refused a request outside the Atlassian gateway for the configured site (${refusedAt(url)}).`,
+      'This is a bug in the mod: report it with the audit log line, do not retry.',
+      undefined,
+      refusedAt(url),
+    )
   for (let attempt = 0; ; attempt++) {
     if (io.calls >= io.budget)
       throw new CfError('CALL_BUDGET_EXCEEDED', `This tool call already made ${io.budget} requests to Confluence, the most it may make.`, 'Ask for less in one call (a smaller limit, depth or space).')
@@ -952,7 +975,7 @@ async function runTool(io: Io, name: string, input: Record<string, unknown>): Pr
     return { ok: true, text: scrub(await RUNNERS[name]!(io, input)) }
   } catch (err) {
     const e = err instanceof CfError ? err : new CfError('INTERNAL_ERROR', `Unexpected error: ${err instanceof Error ? err.message : String(err)}`, 'Do not retry in a loop; tell the user.')
-    return { ok: false, error: new CfError(e.code, scrub(e.message), scrub(e.hint), e.retryAfterMs) }
+    return { ok: false, error: new CfError(e.code, scrub(e.message), scrub(e.hint), e.retryAfterMs, e.blocked && scrub(e.blocked)) }
   }
 }
 
@@ -1038,6 +1061,7 @@ export const register: Register = (on, options) => {
         path: field('path'),
         ok: out.ok,
         code: out.ok ? null : out.error.code,
+        ...(!out.ok && out.error.blocked ? { blocked: out.error.blocked } : {}),
         requests: io.calls,
         chars: text.length,
         ms: Date.now() - started,

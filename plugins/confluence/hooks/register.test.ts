@@ -291,6 +291,31 @@ for (const next of ['/wiki/../../jira/x/rest/api/3/myself', '/wiki/%2e%2e/x', '/
   })
 }
 
+// The path guard once ran over the whole URL, so the encoded CQL of a phrase in
+// escaped quotes (%5C%22) or with a slash (%2F) was refused before it was sent.
+for (const cql of ['type = page AND text ~ "\\"tipo de cambio\\""', 'type = page AND title ~ "Alta/Baja"']) {
+  test(`search sends a CQL whose encoding holds %5C or %2F: ${cql}`, { options: OPTIONS }, async ($, on) => {
+    const w = stubs(on)
+    const out = await call($, 'search', { cql })
+    expect(out).toContain('results for:')
+    const sent = w.reqs.find(r => r.url.includes('/wiki/rest/api/search'))!
+    expect(sent.url).toContain(`cql=${encodeURIComponent(cql)}`)
+  })
+}
+
+test('a refused URL is logged by origin and path, never by its query', { options: OPTIONS }, async ($, on) => {
+  const w = stubs(on, { next: '/wiki/%2e%2e/x?token=leak' })
+  const out = await call($, 'tree', { id: '123' })
+  expect(out).toContain('BLOCKED_URL')
+  const line = JSON.parse(w.audit.at(-1)!)
+  expect(line.code).toBe('BLOCKED_URL')
+  expect(typeof line.blocked).toBe('string')
+  expect(line.blocked.startsWith(GW)).toBe(true)
+  expect(line.blocked).not.toContain('?')
+  expect(JSON.stringify(line)).not.toContain('leak')
+  expect(out).not.toContain('leak')
+})
+
 test('a rate limit or an outage on the token check is not reported as a broad token', { options: OPTIONS }, async ($, on) => {
   stubs(on, { audit: 429 })
   const out = await call($, 'page', { id: '123' })
