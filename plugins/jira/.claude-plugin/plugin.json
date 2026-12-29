@@ -1,7 +1,7 @@
 {
   "name": "jira",
-  "version": "0.6.0",
-  "description": "Read-only Jira Cloud tools for Claude: read an issue, search with JQL, see a project's configuration, list sprints and see a board by column, with the token kept away from the model. Other mods read Jira through it.",
+  "version": "0.7.0",
+  "description": "Read-only Jira Cloud tools for Claude: read an issue, search with JQL, see a project's configuration, list sprints and see a board by column, and download an issue's images on request, with the token kept away from the model. Other mods read Jira through it.",
   "author": {
     "name": "Santiago Javier Martinez"
   },
@@ -32,6 +32,12 @@
       "title": "Acceptance criteria field (optional)",
       "description": "Field id such as customfield_10050. Leave empty to find a field named \"Acceptance criteria\" or \"Criterios de aceptación\"",
       "default": ""
+    },
+    "save_folders": {
+      "type": "string",
+      "title": "Folders where images may be saved",
+      "description": "Folder names, separated by commas, under which the attachments tool may save images (anywhere inside the working directory, e.g. projects/x/fuentes/). Use the folders your tools treat as untrusted source material.",
+      "default": "fuentes, inbox, sources"
     }
   }
 }

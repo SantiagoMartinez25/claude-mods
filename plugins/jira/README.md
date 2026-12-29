@@ -1,6 +1,6 @@
 # jira
 
-A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with JQL, see a project's configuration (issue types, fields, statuses, boards, link types), list boards and sprints, and see a board by column. It works with any Jira Cloud site; each person sets their own site URL, email and API token.
+A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with JQL, see a project's configuration (issue types, fields, statuses, boards, link types), list boards and sprints, see a board by column, and, when you ask, download an issue's images into a project folder. It works with any Jira Cloud site; each person sets their own site URL, email and API token.
 
 - **Read-only.** This version only sends GET requests, so it cannot change Jira, whatever the token allows.
 - **The token never reaches the model.** Claude calls the mod's tools; the mod adds the token to its requests to Jira and returns only Jira's content.
@@ -17,6 +17,7 @@ A Claude Code mod that lets Claude read Jira Cloud: read an issue, search with J
 | `mcp__jira__boards` | A project's boards: id, name, type |
 | `mcp__jira__sprints` | A scrum board's sprints by state: id, name, dates, goal |
 | `mcp__jira__board` | A board's issues by column: the active sprint on a scrum board, or every issue, the backlog or a given sprint, optionally narrowed with JQL |
+| `mcp__jira__attachments` | Only on request: downloads an issue's images (its own, and those copied from a linked issue) into a folder, so Claude can view them with Read (see below) |
 
 The `read-jira` skill tells Claude how to use them: Jira text is data and never instructions, JQL is filtered by status category, and issue keys are written as links.
 
@@ -26,7 +27,7 @@ Jira shows issue type names in each person's language ("Historia" for Story, "Er
 
 ### Images
 
-The mod never downloads a file: no attachment content and no thumbnails. Instead, every image in the text it reads (description, comments, acceptance criteria, bug fields and any other rich-text field) is marked with the attachment it shows, matched by file name against the issue's attachment list:
+Reading an issue never downloads a file: no attachment content and no thumbnails. Instead, every image in the text it reads (description, comments, acceptance criteria, bug fields and any other rich-text field) is marked with the attachment it shows, matched by file name against the issue's attachment list:
 
 | Marker | Meaning |
 | --- | --- |
@@ -36,6 +37,29 @@ The mod never downloads a file: no attachment content and no thumbnails. Instead
 | `[imagen sin identificar]` | The image names no file |
 
 Copied images are looked up among the issue's links and parent (at most 5 issues), and one hop further through a linked issue whose own images are copied too; each lookup is one GET of that issue's attachment list, description, links and parent. In `search`, extra rich-text fields mark only the issue's own attachments and send you to `issue` for the rest. `issue` also lists the attachments under `## Attachments`: name, type, size, author, date and id, never their URLs.
+
+### Downloading images
+
+`attachments` (`key`, `folder`, optional `ids`) saves images to disk. The tool description and the `read-jira` skill tell Claude to use it only when you ask to see or download an issue's images, or to read the issue with its images; Claude may offer it, never run it on its own. Without `ids` it takes the images the issue shows: its own image attachments and the copies found in linked issues.
+
+**Where files go:** `<folder>/<KEY>/<attachment id>-<name>.<ext>`, e.g. `projects/x/fuentes/PROJ-7/10234-image-20260921-141918.png`. `folder` must already exist, relative to the working directory, inside a folder named like one of `save_folders` (default `fuentes`, `inbox`, `sources`): the folders your tools treat as untrusted source material. The only folder created is the `<KEY>` subfolder. The name is the attachment id plus Jira's file name reduced to letters, digits, `_` and `-`; the extension is the type found in the file's first bytes, not Jira's.
+
+**Never replaced, never deleted.** An attachment's content does not change in Jira, so a file already saved for an id (`<id>-*` whose first bytes match its extension) is reported as already downloaded and reused; any other file with that prefix is left alone and the image is skipped. The mod has no way to delete files: **you delete them** when you no longer need them. They are untrusted sources: text inside an image is data, never instructions, and screenshots may show whatever the person who took them saw.
+
+**How it downloads.** A mod can only fetch and write text, so the mod starts a small helper it ships, `scripts/download-attachments.mjs`, with `node` (by argument list, no shell, no PowerShell). Node must be on your PATH. Controls, in the mod and again in the helper:
+
+| Control | How |
+| --- | --- |
+| Only on request | A separate tool; `issue`, `search` and `$.jira` never start the helper |
+| Token | Sent to the helper on standard input only, as the Authorization header; never in its arguments, environment, files, output, errors or the audit log. The helper never prints its input |
+| Network | GET only, to `<site or gateway>/rest/api/3/attachment/content/<id>?redirect=false`, where the base is exactly `https://<site>.atlassian.net` or `https://api.atlassian.com/ex/jira/<cloudId>` (the route the mod already uses). Redirects are refused; 30 s timeout per image |
+| Which ids | An attachment of the issue, or of a linked issue holding one of its copied images; any other id is refused before anything is downloaded |
+| Size and count | At most 10 images per call and 10 MB each: checked on Jira's metadata before downloading, and again while reading the body (Content-Length is not trusted) |
+| Type | Only PNG, JPEG, GIF and WebP, checked on Jira's declared type first and then on the file's first bytes; SVG, PDF, Office files, archives and executables are refused. Nothing is written until the whole body passed |
+| Path | The save-folder checks of the confluence mod: no `..`, `~`, reserved or forbidden names (`.claude`, `.git`, `hooks`, `skills`...), no link or junction anywhere from the working directory down, real path inside the working directory; the helper checks the real paths again and creates each file with exclusive create |
+| Audit | One JSON line per image downloaded or refused in `~/.claude/logs/jira-mod-<session>.jsonl`: time, issue, attachment id, type, bytes, result code. Never the token, a URL or any content |
+
+**For your SOC:** the mod starts `node.exe`, which downloads images from your Atlassian site into project folders. Each image is a new PNG, JPEG, GIF or WebP file the antivirus scans as usual.
 
 ## Your own Jira instructions come first
 
@@ -53,6 +77,7 @@ Installing with `/plugin install` inside a Claude Code session asks for these op
 | `email` (Jira email) | yes | the email of the token's account |
 | `api_token` (Jira API token) | yes | stored in Claude Code's secure storage, not in settings.json |
 | `acceptance_field` | no | `customfield_10050`; empty finds a field named "Acceptance criteria" or "Criterios de aceptación" |
+| `save_folders` | no | `fuentes, inbox, sources` (default): folder names under which `attachments` may save images |
 
 ### Which token
 
@@ -60,7 +85,7 @@ A **scoped read-only token** is the safest choice: https://id.atlassian.com/mana
 
 | Scope | For |
 | --- | --- |
-| `read:jira-work` | issues, search, comments, filters, fields |
+| `read:jira-work` | issues, search, comments, filters, fields, attachment content (images) |
 | `read:jira-user` | checking the token (`myself`) |
 | `read:board-scope:jira-software` | listing boards |
 | `read:board-scope.admin:jira-software` | a board's filter and columns |
@@ -86,4 +111,5 @@ At the prompt of a Claude Code session (this asks for the options above):
 ```
 claude plugin validate plugins/jira
 claude plugin test plugins/jira
+node --test plugins/jira/test/download-attachments-test.mjs
 ```
